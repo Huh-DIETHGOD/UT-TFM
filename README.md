@@ -1,2 +1,26 @@
 # UT-TFM
-塔科夫离线地图与 Windows 透明浮窗 · 截图定位 · 水墨与彩色地图切换
+
+《逃离塔科夫》非官方离线地图，包含 11 张地图、33 个楼层。每次在对局中使用游戏自带截图键，地图就会更新一次位置和朝向。
+
+| 下载 | 使用方法 | 彩色地图开关 |
+| --- | --- | --- |
+| [Windows 透明浮窗](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color-Windows.zip) | 解压后运行 UT-TFM.exe，适用于 Windows x64，程序未签名 | 右键地图或托盘图标 → 彩色地图 |
+| [单文件网页](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color.html) | 下载后用桌面 Edge 或 Chrome 打开 | 右上角设置 → 彩色地图 |
+
+默认水墨模式。彩色模式用蓝色表示水域、绿色表示植被、暖色表示上锁区域和楼梯。网页画中画同步主地图的配色，独立的 Windows 程序单独保存设置。
+
+## 定位
+
+1. 手动选择当前地图。不同地图坐标可能重叠。
+2. 连接文档下的 Escape from Tarkov/Screenshots 文件夹。首次连接可能显示历史位置。
+3. 在游戏内截图，通常为 Print Screen。系统截图与 Steam 截图一般不包含坐标。程序只读取文件名和时间，不上传截图。位置不会在两次截图间连续更新。
+
+Windows 版左键拖动浮窗，Shift + 拖动平移，滚轮缩放。右键设置圆形或矩形、透明度和尺寸。建议在游戏无边框窗口模式下使用。撤离条件和实际地形以游戏内为准。
+
+## 本地构建
+
+在仓库根目录执行 node standalone.cjs 生成离线网页。在 Windows PowerShell 进入 native 文件夹，运行 .\rebuild.ps1 编译浮窗。内置测试可运行 .\check.ps1 和 .\Test.exe --test。
+
+## 数据来源
+
+底图由 Shebuka 和 [Tarkov.dev SVG Maps](https://github.com/the-hideout/tarkov-dev-svg-maps) 贡献者绘制，已调整配色和图层。地图采用 CC BY-NC-SA 4.0，禁止用于作弊。点位及地名来自 Tarkov.dev。详见 [第三方声明](dist/NOTICE.txt) 和 [地图许可](dist/map-license.txt)。本项目与 Battlestate Games 无隶属关系。

@@ -1,0 +1,31 @@
+const icons={
+  folder:'<path d="M3 18V5q0-1 1-1h5l2 3h8q2 0 2 2v1M2.5 19l2.8-7.5q.3-1 1.5-1H22l-3 8q-.2 1-1.4 1H3Z"/>',
+  help:'<circle cx="12" cy="12" r="9.4"/><path d="M9.4 9a2.7 2.7 0 1 1 4.5 2q-1.9 1.4-1.9 2.5m0 3v.3"/>',
+  settings:'<path d="m10 2-.6 2.4-2 .9-2.3-1-2 3.5L5 9.6v4.8l-1.9 1.8 2 3.5 2.3-1 2 .9L10 22h4l.6-2.4 2-.9 2.3 1 2-3.5-1.9-1.8V9.6l1.9-1.8-2-3.5-2.3 1-2-.9L14 2Z"/><circle cx="12" cy="12" r="3.3"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l3.5 2"/>',
+  people:'<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1m0-15a3.3 3.3 0 0 1 0 6m2 3q4 1 4 5v1"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',search:'<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+  layers:'<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
+  panel:'<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M9.5 4v16M6 8v.2m0 3v.2"/>',
+  radar:'<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="5"/><path d="m12 12 8-8M12 12v.1"/>',
+  target:'<circle cx="12" cy="12" r="7.5"/><circle fill="currentColor" cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
+  full:'<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>',
+  shrink:'<path d="M3 9h6V3m6 0v6h6m0 6h-6v6m-6 0v-6H3"/>',
+  fit:'<path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4"/><rect x="7" y="8" width="10" height="8" rx="1"/>',
+  ruler:'<path d="m2 15 13-13 7 7L9 22Zm4-4 3 3m0-6 2 2m1-5 3 3"/>',
+  plus:'<path d="M5 12h14M12 5v14"/>',minus:'<path d="M5 12h14"/>',x:'<path d="m6 6 12 12M6 18 18 6"/>',
+  undo:'<path d="m9 5-6 6 6 6M3 11h10q8 0 8 8"/>',
+  pmc:'<path d="M12 4H4v16h8m-2-8h11m-4-4 4 4-4 4"/>',
+  scav:'<path d="M12 4H4v16h8m-2-8h11m-4-4 4 4-4 4"/>',
+  transit:'<path d="M3 8h18l-5-5M21 16H3l5 5"/>',
+  spawn:'<path d="M12 2 3 21l9-5 9 5Z"/>',
+  boss:'<path d="M7 16c-7-4-4-14 5-14s12 10 5 14v4q0 1-1 1H8q-1 0-1-1Zm3 2v3m4-3v3"/><path fill="currentColor" stroke-width="1" d="m7 10 3.5 1.4-1 2L7 13Zm10 0-3.5 1.4 1 2L17 13Z"/>',
+  key:'<path d="M13.2 13.2A5.7 5.7 0 1 0 10.8 11L3 18.8V22h4v-3h3v-2h1Z"/><circle cx="16.6" cy="7.3" r=".85"/>',
+  label:'<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
+  power:'<path d="m14 2-11 12h8l-1 8 11-13h-8Z"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m5 20 10-10 6 6"/>',
+  check:'<path d="m4 13 5 5L20 6"/>',
+  center:'<path d="M12 3v5m0 8v5M3 12h5m8 0h5"/><circle cx="12" cy="12" r="7"/>'
+};
+const icon=name=>'<svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">'+icons[name]+'</svg>';
+document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));

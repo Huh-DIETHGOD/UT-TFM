@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151515">
+<title>UT-TFM · 塔科夫实时地图</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="icon" href="dragon.svg"></head>
+<body>
+<header>
+  <div class="brand"><img width="48" height="48" src="dragon.svg" alt=""><span>UT-<b>TFM</b></span></div>
+  <div class="product">塔科夫实时地图</div>
+  <span class="spacer"></span>
+  <button id="floatMap" title="置顶浮窗 (P)" aria-label="置顶浮窗"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor"/></svg><span>置顶浮窗</span></button>
+  <div id="status" role="status">未连接</div>
+  <button id="connect" class="primary" title="选择游戏截图文件夹"><i data-i="folder"></i><span>连接截图目录</span></button>
+  <div class="tools"><button id="guide" aria-label="使用指南" title="使用指南"><i data-i="help"></i></button><button id="settings" aria-label="设置" title="设置"><i data-i="settings"></i></button></div>
+</header>
+<main>
+  <button id="shade" aria-label="关闭侧栏"></button>
+  <aside>
+    <div class="panel">
+      <button id="choose" aria-label="切换地图" aria-haspopup="dialog">
+        <span class="banner-title"><b id="mapCn"></b><span id="mapEn"></span></span>
+        <i data-i="down"></i>
+        <span class="facts"><i data-i="clock"></i><span id="duration"></span><i data-i="people"></i><span id="players"></span></span>
+      </button>
+      <label id="searchBox"><i data-i="search"></i><input id="search" type="search" autocomplete="off" placeholder="搜索地点、撤离点、钥匙…" aria-label="搜索地图标记"><kbd>/</kbd></label>
+    </div>
+    <section id="filterArea">
+      <div class="sectionTitle"><i data-i="layers"></i><h2>地图图层</h2><span class="spacer"></span><button id="all">全部隐藏</button></div>
+      <div id="layers"></div>
+    </section>
+    <section id="results" hidden><div class="sectionTitle"><h2 id="matches"></h2><span class="spacer"></span><button id="clearSearch">清空</button></div><div id="items"></div></section>
+    <section class="location">
+      <div class="sectionTitle"><i data-i="radar"></i><h2>我的位置</h2><span class="spacer"></span><button id="liveHelp" title="如何定位？" aria-label="如何定位"><i data-i="help"></i></button></div>
+      <p id="reading">连接截图目录后，在游戏内截图即可更新位置。</p>
+      <div class="followRow"><span>自动跟随</span><button id="follow" class="toggle" role="switch" aria-label="自动跟随" aria-checked="true"></button></div>
+      <button id="manual" class="outline"><i data-i="target"></i>手动定位</button>
+    </section>
+  </aside>
+  <article id="stage" aria-label="交互地图">
+    <div id="view" tabindex="0" role="region" aria-label="拖动或使用方向键平移，按加减键缩放">
+      <canvas id="contours"></canvas>
+      <div id="terrain"></div>
+      <div id="grid"></div>
+      <div class="texture"></div>
+      <svg id="routes" aria-hidden="true"></svg>
+      <div id="marks"></div>
+      <button id="player" hidden title="我的位置" aria-label="我的位置"><span></span></button>
+      <div id="pinLabel" hidden></div>
+    </div>
+    <div class="topLeft">
+      <button id="collapse" class="square" title="切换侧栏" aria-label="切换侧栏"><i data-i="panel"></i></button>
+      <button id="mobileMap" class="square"></button>
+      <div id="floors" class="square" aria-label="选择楼层"></div>
+    </div>
+    <div id="compass" aria-label="指北针"><div id="dial"><b>N</b><svg viewBox="0 0 40 56"><path fill="var(--accent)" d="M20 3 30 33 20 28 10 33Z"/><path fill="#d8d8d8" d="M20 53 28 36 20 32 12 36Z"/></svg></div></div>
+    <div id="actions">
+      <div class="square">
+        <button id="full" title="全屏 (F)" aria-label="全屏"><i data-i="full"></i></button>
+        <button id="fit" title="查看全图 (0)" aria-label="查看全图"><i data-i="fit"></i></button>
+      </div>
+      <div class="square">
+        <button id="ruler" title="测距 (M)" aria-label="测距"><i data-i="ruler"></i></button>
+        <button id="locate" title="回到我的位置 (空格)" aria-label="回到我的位置"><i data-i="target"></i></button>
+      </div>
+      <div class="square">
+        <button id="zoomIn" title="放大 (+)" aria-label="放大"><i data-i="plus"></i></button>
+        <button id="zoomOut" title="缩小 (−)" aria-label="缩小"><i data-i="minus"></i></button>
+      </div>
+    </div>
+    <div class="coordinates"><span id="scale"></span><span id="coords"></span></div>
+    <button id="credit" title="地图来源及使用许可">Tarkov.dev · Shebuka</button>
+    <div id="popup" hidden></div>
+    <div id="measuring" hidden><span id="distance"></span><button id="undo" aria-label="撤回上一步" title="撤回上一步"><i data-i="undo"></i></button><button id="endMeasure" aria-label="结束测距"><i data-i="x"></i></button></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="drop" hidden><i data-i="image"></i>松开以读取游戏截图文件名</div>
+  </article>
+</main>
+<dialog id="modal"><div class="modalHeader"><h1></h1><button aria-label="关闭" id="close"><i data-i="x"></i></button></div><div id="content"></div></dialog>
+<input type="file" accept=".png,.jpg,.jpeg" id="pick" hidden>
+<script src="atlas.js"></script>
+<script src="engine.js"></script>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+<script src="floating.js"></script>
+<script src="tracking.js"></script></body>
+</html>
+

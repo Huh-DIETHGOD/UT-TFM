@@ -1,0 +1,29 @@
+UT-TFM · 第三方素材与数据
+
+地图由 Shebuka 与 Tarkov.dev SVG Maps 项目贡献者制作。此版本对底图的颜色、可见图层和显示比例进行了调整，并添加中文及交互式标记。底图及其改编版本依 CC BY-NC-SA 4.0 共享。
+https://github.com/the-hideout/tarkov-dev-svg-maps
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+禁止使用这些底图制作游戏作弊工具、雷达、ESP 或自动操作程序。详见原仓库说明。
+
+地名、边界及楼层数据来自 https://github.com/the-hideout/tarkov-dev/blob/main/src/data/maps.json
+位置数据与中文译名来自 https://json.tarkov.dev/regular/maps 、maps_zh 和 items_zh
+场景图版权归 Battlestate Games 所有，来源 https://skycoach.gg/storage/uploads/products/description/product_64d7079130877.png
+声明中的名称和商标归各自所有者所有。本工具为非官方的个人非商业项目。
+
+MIT License
+Copyright (c) 2019 Oskar Risberg
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
