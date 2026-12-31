@@ -24,7 +24,7 @@ public class Map {public string name,svg,title,players;public double time,north;
  if(rotation==270)return new Point(p.z-bounds[0][1],p.x-bounds[1][0]);
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
-public class Options {public bool locked,rim;public int diameter,shade;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  static string Read(string n){using(var r=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(n)))return r.ReadToEnd();}
  static JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=10000000};
@@ -102,7 +102,11 @@ class Overlay:Window{
  if(located){
  var q=new Point(player.X*scale,player.Y*scale)+delta;
  d.PushTransform(new TranslateTransform(q.X,q.Y));d.PushTransform(new RotateTransform(yaw));
- d.DrawGeometry(B("#7700ffff"),null,Geometry.Parse("M0 0L-23 -44H23Z"));
+ // Use a separate alpha gradient because B() normalizes cyan to an opaque UI accent.
+ if(o.pov>0){
+  var cone=new LinearGradientBrush(Color.FromArgb((byte)Math.Round(255.0*Limit(o.pov,0,100)/100),0,255,255),Color.FromArgb(0,0,255,255),new Point(.5,1),new Point(.5,0));
+  d.DrawGeometry(cone,null,Geometry.Parse("M0 0L-24 -46 Q0 -58 24 -46Z"));
+ }
  d.DrawGeometry(Brushes.Cyan,new Pen(Brushes.White,1.6),Geometry.Parse("M0 -12L-8 8L0 5L8 8Z"));d.Pop();d.Pop();}
  if(main&&scale>0){
    var pen=new Pen(Brushes.Cyan,2);
@@ -262,12 +266,13 @@ class Overlay:Window{
    foreach(int n in new[]{280,420,600})ControlButton(presets,o.round?n.ToString():n+" × "+(n*3/4),()=>SetSize(n,n*3/4));
    Caption(body,"地图显示");
    Slide(body,"不透明度",15,100,Math.Round(o.opacity*100),1,"%",v=>o.opacity=v/100);
+   Slide(body,"视野浓度",0,100,o.pov,5,"%",v=>{o.pov=(int)v;canvas.InvalidateVisual();});
    Slide(body,"底色强度",0,100,o.shade,1,"%",v=>o.shade=(int)v);
    Slide(body,"地图缩放",1,16,o.zoom,.5,"×",v=>{o.zoom=v;if(!located){o.follow=false;center=new Point(m.W/2,m.H/2);}});
    Switch(body,"显示刻度环与方向标",o.rim,()=>o.rim=!o.rim);
    Switch(body,"锁定浮窗位置和尺寸",o.locked,()=>o.locked=!o.locked);
    Caption(body,"拖动浮窗右下方调整大小，按住右键平移地图");
-   var actions=Line(body,2);ControlButton(actions,"重置浮窗",()=>{o.w=o.diameter=420;o.h=310;o.zoom=3;o.opacity=1;o.shade=0;o.rim=o.locked=false;Left=Top=40;center=located?player:new Point(m.W/2,m.H/2);o.follow=true;});
+   var actions=Line(body,2);ControlButton(actions,"重置浮窗",()=>{o.w=o.diameter=420;o.h=310;o.zoom=3;o.opacity=1;o.shade=0;o.pov=30;o.rim=o.locked=false;Left=Top=40;center=located?player:new Point(m.W/2,m.H/2);o.follow=true;});
    ControlButton(actions,IsVisible?"关闭置顶浮窗":"开启置顶浮窗",Toggle,true);
   }else if(page==1){
    Caption(body,"切换地图");var mapsPanel=Line(body,3);

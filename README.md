@@ -2,9 +2,11 @@
 
 《逃离塔科夫》非官方离线地图，包含 11 张地图、33 个楼层。每次在对局中使用游戏自带截图键，地图就会更新一次位置和朝向。
 
+**[新版 Windows 视野渐隐包](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-POV-Windows.zip)** 解压至新文件夹后双击 Start.cmd。首次启动使用 Windows 自带的 .NET Framework 64 位编译器生成 UT-TFM-POV.exe，之后可直接运行该程序。主地图和浮窗共享「设置 → 浮窗 → 视野浓度」，默认 30%，调至 0 可隐藏扇形。单文件网页使用固定的 30% 渐隐。下方旧版 Windows 包保留供回退。
+
 | 下载 | 使用方法 | 彩色地图开关 |
 | --- | --- | --- |
-| [Windows 主程序（内置可选浮窗）](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color-Windows.zip) | 解压后运行 UT-TFM.exe，适用于 Windows x64，程序未签名 | 左侧栏或右键菜单 → 彩色地图 |
+| [旧版 Windows 主程序](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color-Windows.zip) | 解压后运行 UT-TFM.exe，适用于 Windows x64，程序未签名 | 左侧栏或右键菜单 → 彩色地图 |
 | [单文件网页](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color.html) | 下载后用桌面 Edge 或 Chrome 打开 | 右上角设置 → 彩色地图 |
 
 ![Windows 主程序](native/preview.png)
