@@ -1,0 +1,25 @@
+name: Windows satellite performance comparison
+on:
+  push:
+    branches: [build/satellite-comparison]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: powershell
+        working-directory: native
+        run: |
+          foreach($version in @('before','after')){
+            Write-Host "BENCH $version"
+            Copy-Item "$version.cs" Overlay.cs -Force
+            ./check.ps1
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+            ./Test.exe --bench
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          }
