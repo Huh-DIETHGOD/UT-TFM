@@ -77,16 +77,17 @@ class Overlay:Window{
  if(!on&&(attr(e,"id")!=ground||m.rotation!=180))continue;
  dc.PushOpacity(on?1:.36);Draw(e,dc,"#262626","none",1);dc.Pop();}
  dc.Pop();}
- scene.Freeze();InvalidateVisual();
+ scene.Freeze();RefreshMaps();
  }
  protected override void OnRender(DrawingContext d){
  base.OnRender(d);if(scene==null)return;
- Paint(d,ActualWidth,ActualHeight);} void Paint(DrawingContext d,double w,double h){
+ Paint(d,ActualWidth,ActualHeight);} void Paint(DrawingContext d,double w,double h,bool main=false){
  var mid=new Point(w/2,h/2);
- Geometry mask=o.round?(Geometry)new EllipseGeometry(mid,w/2,h/2):new RectangleGeometry(new Rect(0,0,w,h));
+ Geometry mask=!main&&o.round?(Geometry)new EllipseGeometry(mid,w/2,h/2):new RectangleGeometry(new Rect(0,0,w,h));
  d.PushClip(mask);
  d.DrawGeometry(Brushes.Transparent,null,mask);
- scale=Math.Min(w/m.W,h/m.H)*(located||!o.follow?o.zoom:1);
+ double scale=Math.Min(w/m.W,h/m.H)*(main?mainZoom:(located||!o.follow?o.zoom:1));
+ Point center=main?mainCenter:this.center;if(main)mainScale=scale;else this.scale=scale;
  Vector delta=new Vector(mid.X-center.X*scale,mid.Y-center.Y*scale);
  d.PushTransform(new MatrixTransform(scale,0,0,scale,delta.X,delta.Y));d.DrawDrawing(scene);d.Pop();
  var taken=new List<Rect>();
@@ -126,27 +127,28 @@ class Overlay:Window{
  yaw=Math.Atan2(2*(r[0]*r[2]+r[1]*r[3]),1-2*(r[0]*r[0]+r[1]*r[1]))*180/Math.PI-m.rotation;
  located=true;player=uv;if(o.follow)center=uv;
  var n=GetFloor(p);if(o.auto&&n!=floor){floor=n;Build();}
- InvalidateVisual();return true;
+ RefreshMaps();return true;
  }catch(FormatException){return false;}}
  void Scan(){
  if(folder=="")return;
  try{var f=new DirectoryInfo(folder).EnumerateFiles("*.png").OrderByDescending(x=>x.LastWriteTimeUtc).FirstOrDefault();
  if(f==null||last==f.Name)return;last=f.Name;
  if(!Locate(f.Name))tray.ShowBalloonTip(2500,"UT-TFM","无法定位，请确认地图及截图文件名。",F.ToolTipIcon.Info);
- }catch(IOException){folder="";}catch(UnauthorizedAccessException){folder="";}}
- void SelectMap(int i){o.map=i;m=maps[i];center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
- void Resize(){Width=o.w;Height=o.round?o.w:o.h;Opacity=o.opacity;InvalidateVisual();}
+ }catch(IOException){folder="";}catch(UnauthorizedAccessException){folder="";}finally{if(folder=="")RefreshMaps();}}
+ void SelectMap(int i){o.map=i;m=maps[i];mainZoom=1;mainCenter=center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
+ void Resize(){Width=o.w;Height=o.round?o.w:o.h;Opacity=o.opacity;RefreshMaps();}
  void Save(){o.left=Left;o.top=Top;try{File.WriteAllText(file,json.Serialize(o));}catch(IOException){}}
  MenuItem Item(ItemsControl parent,string text,Action a,bool selected=false){
  var b=new MenuItem{Header=text,IsChecked=selected};b.Background=B("#141414");b.Foreground=selected?Brushes.Cyan:Brushes.White;b.MouseEnter+=(s,e)=>{b.Foreground=Brushes.Black;b.Background=Brushes.Cyan;};b.MouseLeave+=(s,e)=>{b.Foreground=selected?Brushes.Cyan:Brushes.White;b.Background=B("#141414");};parent.Items.Add(b);
- if(a!=null)b.Click+=(s,e)=>{a();if(IsLoaded){Resize();Save();}e.Handled=true;};return b;}
+ if(a!=null)b.Click+=(s,e)=>{a();if(!ending){Resize();Save();}e.Handled=true;};return b;}
+ void Connect(){using(var dlg=new F.FolderBrowserDialog()){
+ dlg.Description="选择 Escape from Tarkov 下的 Screenshots 文件夹";
+ dlg.SelectedPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Escape from Tarkov","Screenshots");
+ if(dlg.ShowDialog()==F.DialogResult.OK){folder=dlg.SelectedPath;last="";Scan();}}}
  void Menu(){
  var menu=new ContextMenu{Background=B("#111111"),Foreground=Brushes.White,BorderBrush=Brushes.Cyan,BorderThickness=new Thickness(1)};
  Item(menu,"UT-TFM    "+m.name+"   "+(folder==""?"未连接":"监听中"),null).IsEnabled=false;
- Item(menu,"连接游戏截图目录…",()=>{using(var dlg=new F.FolderBrowserDialog()){
- dlg.Description="选择 Escape from Tarkov 下的 Screenshots 文件夹";
- dlg.SelectedPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Escape from Tarkov","Screenshots");
- if(dlg.ShowDialog()==F.DialogResult.OK){folder=dlg.SelectedPath;last="";Scan();}}});
+ Item(menu,"连接游戏截图目录…",Connect);
  if(folder!="")Item(menu,"断开并清除位置",()=>{folder="";SelectMap(o.map);});
  var sel=Item(menu,"切换地图",null);
  for(int i=0;i<maps.Length;i++){int j=i;Item(sel,maps[i].name,()=>SelectMap(j),i==o.map);}
@@ -164,9 +166,73 @@ class Overlay:Window{
  Item(menu,"显示地名",()=>o.names=!o.names,o.names);
  Item(menu,"PMC 撤离点",()=>o.exits=!o.exits,o.exits);
  Item(menu,"复位全图",()=>{o.follow=false;o.zoom=1;center=new Point(m.W/2,m.H/2);});
- Item(menu,"操作说明与地图许可",()=>{var win=new Window{Title="UT-TFM",Width=580,Height=460,Topmost=true,Content=new TextBox{Text="左键拖动浮窗，滚轮缩放，Shift + 拖动平移地图。右键设置。选择地图后连接截图目录，每次游戏截图更新定位。仅供参考。绿色点表示 PMC 撤离区域。\\n\\n".Replace("\\n","\n")+Read("license.txt"),TextWrapping=TextWrapping.Wrap,IsReadOnly=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(15)}};win.Show();});
- Item(menu,"退出",()=>Close());
+ Item(menu,"操作说明与地图许可",()=>{var win=new Window{Title="UT-TFM",Width=580,Height=460,Topmost=true,Content=new TextBox{Text="左键拖动浮窗，滚轮缩放，Shift + 拖动平移地图。右键设置。选择地图后连接截图目录，每次游戏截图更新定位。仅供参考。青色点表示 PMC 撤离区域。\\n\\n".Replace("\\n","\n")+Read("license.txt"),TextWrapping=TextWrapping.Wrap,IsReadOnly=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(15)}};win.Show();});
+ Item(menu,IsVisible?"关闭置顶浮窗":"开启置顶浮窗",Toggle);Item(menu,"返回主地图",Restore);Item(menu,"退出程序",()=>host.Close());
  menu.Placement=System.Windows.Controls.Primitives.PlacementMode.MousePoint;menu.IsOpen=true;}
+ Window host;
+ MainView canvas;
+ Button toggleButton,connectButton,colorButton;
+ TextBlock status;
+ ComboBox picker;
+ bool ending;
+ double mainZoom=1,mainScale=1;
+ Point mainCenter;
+ sealed class MainView:FrameworkElement{
+  public Overlay owner;
+  protected override void OnRender(DrawingContext dc){
+   dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
+   if(ActualWidth>0&&ActualHeight>0)owner.Paint(dc,ActualWidth,ActualHeight,true);
+  }
+ }
+ void RefreshMaps(){
+  InvalidateVisual();
+  if(canvas==null)return;
+  canvas.InvalidateVisual();
+  picker.SelectedIndex=o.map;
+  toggleButton.Content=IsVisible?"关闭置顶浮窗":"开启置顶浮窗";
+  toggleButton.Background=IsVisible?Brushes.Cyan:B("#252525");
+  toggleButton.Foreground=IsVisible?Brushes.Black:Brushes.Cyan;
+  colorButton.Content=o.color?"切换水墨":"切换彩色";
+  connectButton.Content=folder==""?"连接截图目录":"断开连接";
+  status.Text=m.name+"   /   "+(floor<0?"B1":floor+"F")+"     ·     "+(folder==""?"未连接":located?"已定位":"等待截图")+"     ·     滚轮缩放，拖动平移，P 键切换置顶浮窗";
+ }
+ void Toggle(){
+  if(IsVisible)Hide();else Show();
+  RefreshMaps();
+ }
+ void Restore(){host.WindowState=WindowState.Normal;host.Activate();}
+ Button Tool(Panel bar,string title,Action action){
+  var btn=new Button{Content=title,Padding=new Thickness(13,7,13,7),Margin=new Thickness(4),Background=B("#252525"),Foreground=Brushes.White,BorderBrush=B("#505050"),FontSize=14};
+  btn.Click+=(sender,e)=>{action();RefreshMaps();Save();};bar.Children.Add(btn);return btn;
+ }
+ void CreateHost(){
+  var layout=new DockPanel();
+  host=new Window{Title="UT-TFM · 塔科夫地图",Width=1100,Height=740,MinWidth=660,MinHeight=440,Background=B("#101010"),Content=layout,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+  var bar=new WrapPanel{Margin=new Thickness(12)};
+  DockPanel.SetDock(bar,Dock.Top);layout.Children.Add(bar);
+  bar.Children.Add(new TextBlock{Text="UT-TFM",FontSize=22,FontWeight=FontWeights.Bold,Foreground=Brushes.Cyan,Margin=new Thickness(8,5,18,5)});
+  picker=new ComboBox{ItemsSource=maps.Select(x=>x.name).ToArray(),SelectedIndex=o.map,Width=126,Margin=new Thickness(4),FontSize=14,VerticalContentAlignment=VerticalAlignment.Center};
+  picker.SelectionChanged+=(s,e)=>{if(picker.SelectedIndex>=0&&picker.SelectedIndex!=o.map){SelectMap(picker.SelectedIndex);Save();}};
+  bar.Children.Add(picker);
+  connectButton=Tool(bar,"连接截图目录",()=>{if(folder=="")Connect();else{folder="";SelectMap(o.map);}});
+  toggleButton=Tool(bar,"开启置顶浮窗",Toggle);
+  colorButton=Tool(bar,"切换彩色",()=>{o.color=!o.color;Build();});
+  Tool(bar,"全图",()=>{mainZoom=1;mainCenter=new Point(m.W/2,m.H/2);});
+  Tool(bar,"我的位置",()=>{if(located){mainCenter=player;mainZoom=Math.Max(2,mainZoom);}else MessageBox.Show(host,"请先连接截图目录，在当前地图使用游戏内截图键。","UT-TFM");});
+  Tool(bar,"设置",Menu);
+  status=new TextBlock{Foreground=Brushes.LightGray,Margin=new Thickness(20,10,20,12)};
+  DockPanel.SetDock(status,Dock.Bottom);layout.Children.Add(status);
+  canvas=new MainView{owner=this,Margin=new Thickness(12),ClipToBounds=true,Cursor=Cursors.Hand};layout.Children.Add(canvas);
+  Point initial=new Point(),basePoint=new Point();
+  canvas.MouseLeftButtonDown+=(s,e)=>{initial=e.GetPosition(canvas);basePoint=mainCenter;canvas.CaptureMouse();};
+  canvas.MouseLeftButtonUp+=(s,e)=>canvas.ReleaseMouseCapture();
+  canvas.MouseMove+=(s,e)=>{if(canvas.IsMouseCaptured&&mainScale>0){var p=basePoint-(e.GetPosition(canvas)-initial)/mainScale;mainCenter=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));canvas.InvalidateVisual();}};
+  canvas.MouseWheel+=(s,e)=>{double old=mainZoom;mainZoom=Math.Min(16,Math.Max(1,old*Math.Pow(1.25,Math.Sign(e.Delta))));var v=e.GetPosition(canvas)-new Point(canvas.ActualWidth/2,canvas.ActualHeight/2);mainCenter+=v*((1-old/mainZoom)/mainScale);if(mainZoom==1)mainCenter=new Point(m.W/2,m.H/2);canvas.InvalidateVisual();};
+  canvas.MouseRightButtonUp+=(s,e)=>Menu();
+  host.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.P&&!e.IsRepeat){Toggle();e.Handled=true;}};
+  host.Closed+=(s,e)=>{ending=true;timer.Stop();if(tray!=null){tray.Dispose();Save();}if(IsVisible)Hide();};
+  RefreshMaps();
+ }
  Overlay(bool test){
  WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;ResizeMode=ResizeMode.NoResize;Topmost=true;Title="UT-TFM";
  if(test)return;
@@ -174,16 +240,16 @@ class Overlay:Window{
  Left=Math.Max(0,Math.Min(SystemParameters.WorkArea.Width-100,o.left));Top=Math.Max(0,Math.Min(SystemParameters.WorkArea.Height-100,o.top));
  Resize();SelectMap(o.map);
  tray=new F.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),Text="UT-TFM · 右键设置",Visible=true};
- tray.MouseClick+=(s,e)=>{Activate();Menu();};
- Closed+=(s,e)=>{timer.Stop();tray.Dispose();Save();Application.Current.Shutdown();};
+ tray.MouseClick+=(s,e)=>{if(e.Button==F.MouseButtons.Left)Restore();else Menu();};
+ ShowInTaskbar=false;ShowActivated=false;Closing+=(s,e)=>{if(!ending){e.Cancel=true;Hide();RefreshMaps();}};
  MouseRightButtonUp+=(s,e)=>Menu();
  Point start=new Point(),origin=new Point();
  MouseLeftButtonDown+=(s,e)=>{if(Keyboard.Modifiers!=ModifierKeys.Shift){DragMove();Save();return;}start=e.GetPosition(this);origin=center;CaptureMouse();};
- MouseMove+=(s,e)=>{if(IsMouseCaptured&&scale>0&&e.LeftButton==MouseButtonState.Pressed){o.follow=false;var p=origin-(e.GetPosition(this)-start)/scale;center=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));InvalidateVisual();}};
+ MouseMove+=(s,e)=>{if(IsMouseCaptured&&scale>0&&e.LeftButton==MouseButtonState.Pressed){o.follow=false;var p=origin-(e.GetPosition(this)-start)/scale;center=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));RefreshMaps();}};
  MouseLeftButtonUp+=(s,e)=>{ReleaseMouseCapture();Save();};
- MouseWheel+=(s,e)=>{if(!located&&o.follow){o.follow=false;o.zoom=1;}o.zoom=Math.Max(1,Math.Min(16,o.zoom+Math.Sign(e.Delta)*.5));InvalidateVisual();Save();};
+ MouseWheel+=(s,e)=>{if(!located&&o.follow){o.follow=false;o.zoom=1;}o.zoom=Math.Max(1,Math.Min(16,o.zoom+Math.Sign(e.Delta)*.5));RefreshMaps();Save();};
  timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(s,e)=>Scan();timer.Start();
- Loaded+=(s,e)=>tray.ShowBalloonTip(3500,"UT-TFM","右键选择地图和截图目录，左键拖动，滚轮缩放。",F.ToolTipIcon.Info);
+ CreateHost();
  }
  [STAThread]public static void Main(string[] args){
  CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
@@ -192,8 +258,20 @@ class Overlay:Window{
  var win=new Overlay(true);int n=0;
  foreach(bool color in new[]{false,true})for(int i=0;i<maps.Length;i++){win.o.color=color;win.SelectMap(i);foreach(var f in win.m.floors){win.floor=f.n;win.Build();if(win.scene.Bounds.IsEmpty)throw new Exception("empty");n++;}foreach(var p in win.m.points)win.GetFloor(p);}
  win.SelectMap(0);if(!win.Locate("test_200, 7, 150_0, 0, 0, 1_8.png")||win.floor!=3)throw new Exception("position");
- win.SelectMap(0);foreach(bool round in new[]{true,false}){win.o.round=round;var dv=new DrawingVisual();using(var dc=dv.RenderOpen())win.Paint(dc,400,400);var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(400,400,96,96,PixelFormats.Pbgra32);bmp.Render(dv);var data=new byte[640000];bmp.CopyPixels(data,1600,0);Console.WriteLine("Circle="+round+" corner="+data[3]+" center="+data[320803]);if((round&&data[3]!=0)||data[320803]<100)throw new Exception("alpha");}Console.WriteLine(n+" layers OK");return;}
- var app=new Application();app.Run(new Overlay(false));}
+ win.SelectMap(0);foreach(bool round in new[]{true,false}){win.o.round=round;var dv=new DrawingVisual();using(var dc=dv.RenderOpen())win.Paint(dc,400,400);var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(400,400,96,96,PixelFormats.Pbgra32);bmp.Render(dv);var data=new byte[640000];bmp.CopyPixels(data,1600,0);Console.WriteLine("Circle="+round+" corner="+data[3]+" center="+data[320803]);if((round&&data[3]!=0)||data[320803]<100)throw new Exception("alpha");}Console.WriteLine(n+" layers OK");
+ win.Resize();win.CreateHost();
+ win.host.ShowInTaskbar=false;win.host.ShowActivated=false;win.host.Opacity=0;
+ win.ShowInTaskbar=false;win.ShowActivated=false;win.Opacity=0;
+ win.host.Show();win.timer.Start();
+ if(win.IsVisible||!win.host.IsVisible)throw new Exception("startup");
+ win.Toggle();win.host.WindowState=WindowState.Minimized;
+ if(!win.IsVisible||!win.Topmost)throw new Exception("minimized");
+ win.Toggle();
+ if(win.IsVisible||!win.timer.IsEnabled||!win.Locate("test_215, 3, 145_0, 0, 0, 1_8.png"))throw new Exception("hidden tracking");
+ win.Toggle();if(!win.IsVisible||win.floor!=2)throw new Exception("reopen");
+ win.Toggle();win.timer.Stop();win.host.Close();Console.WriteLine("Main window and optional overlay OK");return;}
+ var app=new Application();var overlay=new Overlay(false);app.MainWindow=overlay.host;app.ShutdownMode=ShutdownMode.OnMainWindowClose;app.Run(overlay.host);}
 }
+
 
 

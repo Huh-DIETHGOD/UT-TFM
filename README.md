@@ -4,8 +4,10 @@
 
 | 下载 | 使用方法 | 彩色地图开关 |
 | --- | --- | --- |
-| [Windows 透明浮窗](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color-Windows.zip) | 解压后运行 UT-TFM.exe，适用于 Windows x64，程序未签名 | 右键地图或托盘图标 → 彩色地图 |
+| [Windows 主程序（内置可选浮窗）](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color-Windows.zip) | 解压后运行 UT-TFM.exe，适用于 Windows x64，程序未签名 | 右键地图或托盘图标 → 彩色地图 |
 | [单文件网页](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Color.html) | 下载后用桌面 Edge 或 Chrome 打开 | 右上角设置 → 彩色地图 |
+
+启动后显示主地图，默认关闭浮窗。点击「开启置顶浮窗」或在主窗口按 P 键即可切换。主窗口最小化后浮窗仍置顶，关闭浮窗后主地图继续定位。两者共享地图、定位和配色，可分别缩放。
 
 默认水墨模式。彩色模式用蓝色表示水域、绿色表示植被、暖色表示上锁区域和楼梯。网页画中画同步主地图的配色，独立的 Windows 程序单独保存设置。
 
@@ -19,8 +21,9 @@ Windows 版左键拖动浮窗，Shift + 拖动平移，滚轮缩放。右键设�
 
 ## 本地构建
 
-在仓库根目录执行 node standalone.cjs 生成离线网页。在 Windows PowerShell 进入 native 文件夹，运行 .\rebuild.ps1 编译浮窗。内置测试可运行 .\check.ps1 和 .\Test.exe --test。
+在仓库根目录执行 node standalone.cjs 生成离线网页。在 Windows PowerShell 进入 native 文件夹，运行 .\rebuild.ps1 编译主程序。内置测试可运行 .\check.ps1 和 .\Test.exe --test。
 
 ## 数据来源
 
 底图由 Shebuka 和 [Tarkov.dev SVG Maps](https://github.com/the-hideout/tarkov-dev-svg-maps) 贡献者绘制，已调整配色和图层。地图采用 CC BY-NC-SA 4.0，禁止用于作弊。点位及地名来自 Tarkov.dev。详见 [第三方声明](dist/NOTICE.txt) 和 [地图许可](dist/map-license.txt)。本项目与 Battlestate Games 无隶属关系。
+
