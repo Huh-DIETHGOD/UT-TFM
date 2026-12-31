@@ -15,6 +15,12 @@
 
 默认水墨模式。彩色模式用蓝色表示水域、绿色表示植被、暖色表示上锁区域和楼梯。网页画中画同步主地图的配色，独立的 Windows 程序单独保存设置。
 
+## 浮窗设置
+
+点击齿轮或右键地图打开「浮窗 / 地图 / 应用」。圆形直径和矩形宽高分别保存，按 Enter 或点击「应用尺寸」生效。尺寸为 Windows 逻辑像素，受显示缩放影响。鼠标移入浮窗，拖动右下方青色手柄可调整尺寸。锁定后仍可通过设置修改。滚轮缩放地图，Shift + 拖动平移。需要找回浮窗时点击「重置浮窗」。
+
+![浮窗设置](native/settings.png)
+
 ## 定位
 
 1. 手动选择当前地图。不同地图坐标可能重叠。
@@ -30,5 +36,6 @@ Windows 版左键拖动浮窗，Shift + 拖动平移，滚轮缩放。右键设�
 ## 数据来源
 
 底图由 Shebuka 和 [Tarkov.dev SVG Maps](https://github.com/the-hideout/tarkov-dev-svg-maps) 贡献者绘制，已调整配色和图层。地图采用 CC BY-NC-SA 4.0，禁止用于作弊。点位及地名来自 Tarkov.dev。详见 [第三方声明](dist/NOTICE.txt) 和 [地图许可](dist/map-license.txt)。本项目与 Battlestate Games 无隶属关系。
+
 
 
