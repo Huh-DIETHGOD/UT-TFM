@@ -2,9 +2,11 @@
 
 《逃离塔科夫》非官方离线地图，包含 11 张地图、33 个楼层。每次在对局中使用游戏自带截图键，地图就会更新一次位置和朝向。
 
-**[下载 Windows 导航版](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM-Nav-Windows.zip)**
+**[下载 UT-TFM.exe](https://github.com/Huh-DIETHGOD/UT-TFM/raw/refs/heads/main/UT-TFM.exe)**
 
-解压到新的文件夹，双击 Start.cmd。仅限 Windows x64 和 .NET Framework 4.8。首次启动在本机编译 UT-TFM-Pins.exe，之后可直接启动该程序。
+Windows x64 · .NET Framework 4.8。下载后直接双击运行，地图和资源已内置，无需安装、解压或运行脚本。程序未签名。
+
+SHA-256 `99723C611DDB3C22D631E8C76F8BBD7A64DD281C4160701CB2DE67C22F90B994`
 
 - 开启图层时，新增的可见标记会以青色闪烁 1.5 秒。单击标记查看名称、类别及定位后的直线距离。重复点击重叠标记可切换。点击空白处或在主窗口按 Esc 关闭。浮窗仅在未穿透时响应点击。
 - 设置 → 地图 → 旋转方式。支持自定义顺时针 0–359°、北向上、人物朝向向上。0° 恢复底图原向。人物朝向随游戏截图刷新。
