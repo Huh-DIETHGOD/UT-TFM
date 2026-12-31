@@ -134,6 +134,7 @@ class Overlay:Window{
  while(count-->0)dc.Pop();
  }
  void Build(){
+ largeTiles=smallTiles=null;
  var svg=XElement.Parse(m.svg);ids=new Dictionary<string,XElement>();
  foreach(var e in svg.Descendants())if(attr(e,"id")!="")ids["#"+attr(e,"id")]=e;
  var box=attr(svg,"viewBox").Split(' ').Select(D).ToArray();
@@ -168,15 +169,16 @@ class Overlay:Window{
  var taken=new List<Rect>();
  foreach(var p in m.points){
  var uv=m.XY(p);Point q=view.Transform(uv);
+ if(q.Y< -32||q.Y>h+32||q.X< -128||q.X>w+128)continue;
  int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1)){
   if(main)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
   hits.Add(new Hit(p,new Rect(q.X-12,q.Y-12,24,24),q));
  }
  if(o.names&&p.k=="label"&&(main||p.rank<16)){
- var label=new FormattedText(p.t,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),13,Brushes.White,1.0);
+ FormattedText label;if(!captions.TryGetValue(p,out label))captions[p]=label=new FormattedText(p.t,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),13,Brushes.White,1.0);
  var r=new Rect(q.X-label.Width/2-3,q.Y-10,label.Width+6,20);
  if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);hits.Add(new Hit(p,r,q));
- d.DrawRoundedRectangle(B("#aa101010"),null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
+ d.DrawRoundedRectangle(labelShade,null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
  DrawGoals(d,view,main);
  if(located){
  var q=view.Transform(player);
@@ -416,7 +418,7 @@ class Overlay:Window{
   {"Terminal/1",new Source("https://maps.tarkov.dev/terminal/satellite/",0.2612244897959184,109.71428571428572,143.67346938775512,256,1)}
  };
  readonly Dictionary<string,ImageSource> images=new Dictionary<string,ImageSource>();
- readonly Queue<string> order=new Queue<string>();
+
  readonly HashSet<string> fetching=new HashSet<string>();
  readonly Dictionary<string,DateTime> failed=new Dictionary<string,DateTime>();
  Button satellite;
@@ -424,9 +426,10 @@ class Overlay:Window{
  Source CurrentSource(){
   Source source;sources.TryGetValue(m.title+"/"+floor,out source);return source;
  }
- void ToggleSatellite(){o.satellite=!o.satellite;if(o.satellite)failed.Clear();RefreshMaps();}
+ void ToggleSatellite(){largeTiles=smallTiles=null;o.satellite=!o.satellite;if(o.satellite)failed.Clear();RefreshMaps();}
  static ImageSource DownloadTile(string url){
   var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+  req.ServicePoint.ConnectionLimit=6;
   req.UserAgent="UT-TFM/1.0 (https://github.com/Huh-DIETHGOD/UT-TFM)";
   req.Timeout=6500;req.ReadWriteTimeout=6500;req.AllowAutoRedirect=false;
   using(var resp=(System.Net.HttpWebResponse)req.GetResponse())
@@ -442,22 +445,129 @@ class Overlay:Window{
    img.DecodePixelWidth=256;img.StreamSource=buffer;img.EndInit();img.Freeze();return img;
   }
  }
+
+ sealed class Cell {
+  public string url;
+  public DrawingGroup art=new DrawingGroup();
+  public double priority;
+  public bool loaded,bad;
+ }
+ sealed class TileView {
+  public Source source;
+  public int z,x0,x1,y0,y1;
+  public DrawingGroup art=new DrawingGroup();
+  public Dictionary<string,Cell> cells=new Dictionary<string,Cell>();
+ }
+ TileView largeTiles,smallTiles;
+ readonly LinkedList<string> recent=new LinkedList<string>();
+ readonly Dictionary<string,LinkedListNode<string>> nodes=new Dictionary<string,LinkedListNode<string>>();
+ ImageSource Cached(string url){
+  LinkedListNode<string> n;
+  if(!nodes.TryGetValue(url,out n))return null;
+  recent.Remove(n);recent.AddFirst(n);return images[url];
+ }
+ void Remember(string url,ImageSource img){
+  if(Cached(url)!=null)return;
+  while(recent.Count>=240){
+   string key=recent.Last.Value;recent.RemoveLast();nodes.Remove(key);images.Remove(key);
+  }
+  nodes[url]=recent.AddFirst(url);images[url]=img;
+ }
+ static string TileKey(Source src,int z,int x,int y){return src.root+z+"/"+x+"/"+y+".png";}
+ static void SetImage(Cell cell,ImageSource img){
+  using(var dc=cell.art.Open())dc.DrawImage(img,new Rect(0,0,1,1));
+  cell.loaded=true;
+ }
+ void Preview(Cell cell,Source src,int z,int x,int y){
+  // Crop an existing ancestor to this tile, including negative tile coordinates.
+  for(int parent=z-1;parent>=src.min;parent--){
+   int span=1<<(z-parent),px=x>>(z-parent),py=y>>(z-parent);
+   var img=Cached(TileKey(src,parent,px,py));if(img==null)continue;
+   cell.art.ClipGeometry=new RectangleGeometry(new Rect(0,0,1,1));
+   using(var dc=cell.art.Open())dc.DrawImage(img,new Rect(px*span-x,py*span-y,span,span));
+   return;
+  }
+  if(z==6)return;
+  using(var dc=cell.art.Open()){
+   for(int i=0;i<2;i++)for(int j=0;j<2;j++){
+    var child=Cached(TileKey(src,z+1,x*2+i,y*2+j));
+    if(child!=null)dc.DrawImage(child,new Rect(i*.5,j*.5,.5,.5));
+   }
+  }
+ }
+ void UpdateTileStatus(){
+  if(largeTiles==null||satStatus==null||!o.satellite)return;
+  int waiting=0,missing=0;
+  foreach(var c in largeTiles.cells.Values)if(c.bad)missing++;else if(!c.loaded)waiting++;
+  string state=waiting>0?"卫星图加载中…":missing==0?"卫星图  ·  Tarkov.dev":missing==largeTiles.cells.Count?"卫星图不可用，显示离线底图":"部分区域使用离线底图";
+  if(satStatus.Text!=state)satStatus.Text=state;
+ }
+ void FinishTile(TileView layer,string key,ImageSource img){
+  Cell cell;
+  if(layer==null||!layer.cells.TryGetValue(key,out cell))return;
+  if(img==null)cell.bad=true;else SetImage(cell,img);
+ }
+ void Consider(TileView layer,ref Cell best){
+  if(layer==null||layer.source!=CurrentSource())return;
+  foreach(var c in layer.cells.Values)
+   if(!c.loaded&&!c.bad&&(best==null||c.priority<best.priority)&&!fetching.Contains(c.url))best=c;
+ }
+ bool pumpQueued;
+ void ScheduleTiles(){
+  if(pumpQueued||fetching.Count>=6)return;
+  pumpQueued=true;
+  Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
+   pumpQueued=false;
+   if(ending||!o.satellite)return;
+   while(fetching.Count<6){
+    Cell best=null;
+    if(host!=null&&host.WindowState!=WindowState.Minimized)Consider(largeTiles,ref best);
+    if(IsVisible)Consider(smallTiles,ref best);
+    if(best==null)break;
+    FetchTile(best.url);
+   }
+  }));
+ }
+ void TestTiles(){
+  SelectMap(0);o.satellite=true;
+  var src=CurrentSource();
+  var bmp=System.Windows.Media.Imaging.BitmapSource.Create(1,1,96,96,PixelFormats.Bgra32,null,new byte[]{0,255,255,255},4);bmp.Freeze();
+  var v=new DrawingVisual();var transform=Matrix.Identity;
+  using(var ctx=v.RenderOpen()){
+   DrawSatellite(ctx,transform,900,480,1,true);
+   DrawSatellite(ctx,transform,320,320,1,false);
+  }
+  var original=largeTiles;
+  if(original==null||original.cells.Count==0)throw new Exception("no visible tiles");
+  foreach(var pair in original.cells){
+   Remember(pair.Key,bmp);FinishTile(largeTiles,pair.Key,bmp);FinishTile(smallTiles,pair.Key,bmp);
+  }
+  if(smallTiles.cells.Values.Any(c=>!c.loaded))throw new Exception("shared cache");
+  var check=new System.Windows.Media.Imaging.RenderTargetBitmap(900,480,96,96,PixelFormats.Pbgra32);
+  check.Render(v);var px=new byte[4];check.CopyPixels(new Int32Rect(55,55,1,1),px,4,0);
+  if(px[3]!=255)throw new Exception("retained tile rendering");
+  for(int i=0;i<120;i++)using(var ctx=v.RenderOpen())DrawSatellite(ctx,transform,900,480,1,true);
+  if(!Object.ReferenceEquals(original,largeTiles))throw new Exception("batch reuse");
+  using(var ctx=v.RenderOpen())DrawSatellite(ctx,new Matrix(2,0,0,2,0,0),900,480,2,true);
+  if(!largeTiles.cells.Values.Any(c=>!c.art.Bounds.IsEmpty))throw new Exception("zoom preview");
+  o.satellite=false;largeTiles=smallTiles=null;images.Clear();recent.Clear();nodes.Clear();
+  Console.WriteLine("Tile reuse 120 frames, zoom and dual views OK");
+ }
  void FetchTile(string url){
-  if(fetching.Count>=5||!fetching.Add(url))return;
+  if(!fetching.Add(url))return;
   System.Threading.ThreadPool.QueueUserWorkItem(_=>{
    ImageSource image=null;
    try{image=DownloadTile(url);}catch(Exception){ }
    if(Dispatcher.HasShutdownStarted)return;
-   Dispatcher.BeginInvoke(new Action(()=>{
+   Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
     fetching.Remove(url);if(ending)return;
     if(image==null){
      if(failed.Count>=512)failed.Clear();
      failed[url]=DateTime.UtcNow.AddMinutes(2);
-    }else{
-     if(images.Count>=192)images.Remove(order.Dequeue());
-     images[url]=image;order.Enqueue(url);failed.Remove(url);
-    }
-    if(o.satellite)RedrawPins();
+    }else{Remember(url,image);failed.Remove(url);}
+    if(!o.satellite)return;
+    FinishTile(largeTiles,url,image);FinishTile(smallTiles,url,image);
+    UpdateTileStatus();ScheduleTiles();
    }));
   });
  }
@@ -466,30 +576,42 @@ class Overlay:Window{
   var inv=view;inv.Invert();
   Rect extent=new MatrixTransform(inv).TransformBounds(new Rect(0,0,w,h));
   extent.Intersect(new Rect(0,0,m.W,m.H));if(extent.IsEmpty)return;
+  var layer=main?largeTiles:smallTiles;
   int zoom=Limit((int)Math.Ceiling(Math.Log(ratio/src.factor,2)),src.min,6);
+  if(layer!=null&&layer.source==src){
+   double density=ratio/(src.factor*(1<<layer.z));
+   if(density>=.46&&density<=1.12)zoom=layer.z;
+  }
   double step=src.size/(src.factor*(1<<zoom));
   while(zoom>src.min&&(extent.Width/step+2)*(extent.Height/step+2)>84){zoom--;step*=2;}
   var origin=src.Origin(m);
   int x0=(int)Math.Floor((extent.Left-origin.X)/step),x1=(int)Math.Floor((extent.Right-origin.X)/step);
   int y0=(int)Math.Floor((extent.Top-origin.Y)/step),y1=(int)Math.Floor((extent.Bottom-origin.Y)/step);
-  int waiting=0,missing=0,ready=0;
-  dc.PushClip(new RectangleGeometry(new Rect(0,0,m.W,m.H)));
-  for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
-   string url=src.root+zoom+"/"+x+"/"+y+".png";
-   ImageSource tile;DateTime retry;
-   if(images.TryGetValue(url,out tile)){
-    var rect=new Rect(origin.X+x*step,origin.Y+y*step,step+.4/ratio,step+.4/ratio);
-    dc.DrawImage(tile,rect);ready++;
-   }else if(failed.TryGetValue(url,out retry)&&retry>DateTime.UtcNow)missing++;
-   else{waiting++;FetchTile(url);}
+  if(layer==null||layer.source!=src||layer.z!=zoom||x0!=layer.x0||x1!=layer.x1||y0!=layer.y0||y1!=layer.y1){
+   layer=new TileView{source=src,z=zoom,x0=x0,x1=x1,y0=y0,y1=y1};
+   layer.art.ClipGeometry=new RectangleGeometry(new Rect(0,0,m.W,m.H));
+   using(var batch=layer.art.Open()){
+    for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+     string url=TileKey(src,zoom,x,y);
+     double dx=(x-(x0+x1)*.5)/(1+x1-x0),dy=(y-(y0+y1)*.5)/(1+y1-y0);
+     var c=new Cell{url=url,priority=dx*dx+dy*dy};
+     layer.cells.Add(url,c);
+     var img=Cached(url);DateTime retry;
+     if(img!=null)SetImage(c,img);
+     else{
+      Preview(c,src,zoom,x,y);
+      c.bad=failed.TryGetValue(url,out retry)&&retry>DateTime.UtcNow;
+     }
+     double width=step+.4/ratio;
+     batch.PushTransform(new MatrixTransform(width,0,0,width,origin.X+x*step,origin.Y+y*step));
+     batch.DrawDrawing(c.art);batch.Pop();
+    }
+   }
+   if(main){largeTiles=layer;UpdateTileStatus();}else smallTiles=layer;
+   ScheduleTiles();
   }
-  dc.Pop();
-  if(main&&satStatus!=null){
-   string state=waiting>0?"卫星图加载中…":missing==0?"卫星图  ·  Tarkov.dev":ready==0?"卫星图不可用，显示离线底图":"部分区域使用离线底图";
-   if(satStatus.Text!=state)satStatus.Text=state;
-  }
+  dc.DrawDrawing(layer.art);
  }
-
  Window host;
  MainView canvas;
  Button toggleButton,connectButton;
@@ -584,7 +706,19 @@ class Overlay:Window{
  Button ruler;
  List<Point> marks=new List<Point>();
  static Geometry KeyIcon(){return Geometry.Parse("M0 15 L8 7 M3 12 L6 15 M5 10 L7 12 M8 7 A4 4 0 1 1 8.01 7.01");}
+ readonly Dictionary<int,DrawingGroup> icons=new Dictionary<int,DrawingGroup>();
+ readonly Dictionary<Spot,FormattedText> captions=new Dictionary<Spot,FormattedText>();
+ static readonly Brush labelShade=new SolidColorBrush(Color.FromArgb(170,16,16,16));
  void Mark(DrawingContext dc,Point q,int i,bool selected){
+  int key=selected?100:i;DrawingGroup shape;
+  if(!icons.TryGetValue(key,out shape)){
+   shape=new DrawingGroup();
+   using(var draw=shape.Open())DrawSymbol(draw,new Point(),i,selected);
+   shape.Freeze();icons.Add(key,shape);
+  }
+  dc.PushTransform(new TranslateTransform(q.X,q.Y));dc.DrawDrawing(shape);dc.Pop();
+ }
+ void DrawSymbol(DrawingContext dc,Point q,int i,bool selected){
   var ink=selected||i==1?Brushes.Cyan:Brushes.LightGray;
   if(i==4&&!selected){
    dc.PushTransform(new TranslateTransform(q.X,q.Y));
@@ -635,7 +769,7 @@ class Overlay:Window{
    rows[i].Content=row;
   }
  }
- void Toggle(){if(IsVisible)Hide();else{Show();PassClicks(pass);}RefreshMaps();}
+ void Toggle(){if(IsVisible)Hide();else{Show();PassClicks(pass);ScheduleTiles();}RefreshMaps();}
  void Restore(){if(host.WindowState==WindowState.Minimized)host.WindowState=WindowState.Normal;host.Activate();}
  void Active(Button b,bool on){b.Background=on?Brushes.Cyan:B("#232323");b.Foreground=on?Brushes.Black:Brushes.White;}
  Button Tool(Panel bar,string title,Action action){
@@ -669,7 +803,7 @@ class Overlay:Window{
   Button gear=null;gear=Tool(bar,"⚙",()=>OpenPanel(gear));gear.ToolTip="设置";
   Tool(bar,"─",()=>host.WindowState=WindowState.Minimized).ToolTip="最小化";
   maxBtn=Tool(bar,"□",Maximize);maxBtn.ToolTip="最大化 / 还原";
-  host.StateChanged+=(s,e)=>maxBtn.Content=host.WindowState==WindowState.Maximized?"❐":"□";
+  host.StateChanged+=(s,e)=>{maxBtn.Content=host.WindowState==WindowState.Maximized?"❐":"□";if(o.satellite)ScheduleTiles();};
   var close=Tool(bar,"✕",()=>host.Close());close.ToolTip="关闭程序";close.MouseEnter+=(s,e)=>close.Background=Brushes.Firebrick;close.MouseLeave+=(s,e)=>Active(close,false);
   var wash=new DrawingGroup();using(var brush=wash.Open()){
    brush.DrawRectangle(Brushes.Black,null,new Rect(0,0,1000,63));
@@ -805,6 +939,7 @@ class Overlay:Window{
  maps=json.Deserialize<Map[]>(Read("maps.json"));
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
+ win.TestTiles();
  if(args.Contains("--satellite")){
   foreach(var map in maps){
    win.SelectMap(Array.IndexOf(maps,map));var src=win.CurrentSource();if(src==null)continue;
