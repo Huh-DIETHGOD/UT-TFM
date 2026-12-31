@@ -192,7 +192,7 @@ class Overlay:Window{
  dlg.Description="选择 Escape from Tarkov 下的 Screenshots 文件夹";
  dlg.SelectedPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Escape from Tarkov","Screenshots");
  if(dlg.ShowDialog()==F.DialogResult.OK){folder=dlg.SelectedPath;last="";Scan();}}}
- void Help(){var win=new Window{Title="UT-TFM",Width=580,Height=460,Topmost=true,Content=new TextBox{Text="悬停浮窗后拖动右下角青色手柄调整尺寸，左键拖动浮窗，滚轮缩放，Shift + 拖动平移地图。右键设置。选择地图后连接截图目录，每次游戏截图更新定位。仅供参考。青色点表示 PMC 撤离区域。\\n\\n".Replace("\\n","\n")+Read("license.txt"),TextWrapping=TextWrapping.Wrap,IsReadOnly=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(15)}};win.Show();}
+ void Help(){var win=new Window{Title="UT-TFM",Width=580,Height=460,Topmost=true,Content=new TextBox{Text="悬停浮窗后拖动右下角青色手柄调整尺寸，左键拖动浮窗，滚轮缩放，按住右键平移地图。设置请使用主窗口齿轮或右键托盘图标。选择地图后连接截图目录，每次游戏截图更新定位。仅供参考。青色点表示 PMC 撤离区域。\\n\\n".Replace("\\n","\n")+Read("license.txt"),TextWrapping=TextWrapping.Wrap,IsReadOnly=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(15)}};win.Show();}
 
  System.Windows.Controls.Primitives.Popup panel;
  int page;
@@ -266,7 +266,7 @@ class Overlay:Window{
    Slide(body,"地图缩放",1,16,o.zoom,.5,"×",v=>{o.zoom=v;if(!located){o.follow=false;center=new Point(m.W/2,m.H/2);}});
    Switch(body,"显示刻度环与方向标",o.rim,()=>o.rim=!o.rim);
    Switch(body,"锁定浮窗位置和尺寸",o.locked,()=>o.locked=!o.locked);
-   Caption(body,"拖动浮窗右下方调整大小，Shift + 拖动平移地图");
+   Caption(body,"拖动浮窗右下方调整大小，按住右键平移地图");
    var actions=Line(body,2);ControlButton(actions,"重置浮窗",()=>{o.w=o.diameter=420;o.h=310;o.zoom=3;o.opacity=1;o.shade=0;o.rim=o.locked=false;Left=Top=40;center=located?player:new Point(m.W/2,m.H/2);o.follow=true;});
    ControlButton(actions,IsVisible?"关闭置顶浮窗":"开启置顶浮窗",Toggle,true);
   }else if(page==1){
@@ -395,7 +395,7 @@ class Overlay:Window{
   toggleButton=Tool(bar,"",Toggle);
   status=Txt("",12,Brushes.Gray);status.Margin=new Thickness(13,0,13,0);bar.Children.Add(status);
   connectButton=Tool(bar,"",()=>{if(folder=="")Connect();else{folder="";SelectMap(o.map);}});Active(connectButton,true);
-  Tool(bar,"?",()=>MessageBox.Show(host,"选择地图并连接游戏截图目录，每次截图刷新位置。\nP 切换浮窗，/ 搜索，Enter 查看结果。\n拖动平移，滚轮缩放。右键打开更多设置。","UT-TFM")).ToolTip="操作说明";
+  Tool(bar,"?",()=>MessageBox.Show(host,"选择地图并连接游戏截图目录，每次截图刷新位置。\nP 切换浮窗，/ 搜索，Enter 查看结果。\n拖动平移，滚轮缩放。浮窗按住右键平移，主地图右键打开设置。","UT-TFM")).ToolTip="操作说明";
   Button gear=null;gear=Tool(bar,"⚙",()=>OpenPanel(gear));gear.ToolTip="设置";
   Tool(bar,"─",()=>host.WindowState=WindowState.Minimized).ToolTip="最小化";
   maxBtn=Tool(bar,"□",Maximize);maxBtn.ToolTip="最大化 / 还原";
@@ -469,9 +469,42 @@ class Overlay:Window{
   host.Closed+=(s,e)=>{ending=true;Dismiss();timer.Stop();if(tray!=null){tray.Dispose();Save();}if(IsVisible)Hide();};
   RefreshMaps();
  }
+ bool PanOverlay(Point origin,Vector delta,bool moved){
+  if(scale<=0||(!moved&&delta.Length<3))return moved;
+  if(o.follow&&!located)o.zoom=1;
+  o.follow=false;
+  var p=origin-delta/scale;
+  center=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));
+  InvalidateVisual();return true;
+ }
+ void AttachOverlayInput(){
+ Point start=new Point(),origin=new Point();double startW=0,startH=0;
+ MouseButton? panButton=null;
+ bool moved=false;
+ MouseRightButtonDown+=(s,e)=>{
+  e.Handled=true;
+  if(resizing||panButton.HasValue||e.LeftButton==MouseButtonState.Pressed)return;
+  start=e.GetPosition(this);origin=center;
+  if(CaptureMouse())panButton=MouseButton.Right;
+ };
+ MouseRightButtonUp+=(s,e)=>{e.Handled=true;if(panButton==MouseButton.Right)ReleaseMouseCapture();};
+
+ MouseEnter+=(s,e)=>InvalidateVisual();MouseLeave+=(s,e)=>InvalidateVisual();
+ LostMouseCapture+=(s,e)=>{panButton=null;Cursor=Cursors.Arrow;if(resizing||moved){resizing=moved=false;Save();RefreshMaps();}};
+ MouseLeftButtonDown+=(s,e)=>{if(panButton.HasValue)return;if(AtGrip(e.GetPosition(this))){resizing=true;start=e.GetPosition(this);startW=Width;startH=Height;CaptureMouse();return;}if(Keyboard.Modifiers!=ModifierKeys.Shift){if(o.locked)return;DragMove();Save();return;}start=e.GetPosition(this);origin=center;if(CaptureMouse())panButton=MouseButton.Left;};
+ MouseMove+=(s,e)=>{Cursor=panButton.HasValue?Cursors.SizeAll:resizing||AtGrip(e.GetPosition(this))?Cursors.SizeNWSE:Cursors.Arrow;
+ if(resizing){var diff=e.GetPosition(this)-start;SetSize((int)(startW+(o.round?(diff.X+diff.Y)/1.68:diff.X)),(int)(startH+diff.Y));return;}
+ if(!panButton.HasValue||!IsMouseCaptured)return;
+ if((panButton==MouseButton.Right?e.RightButton:e.LeftButton)!=MouseButtonState.Pressed){ReleaseMouseCapture();return;}
+ moved=PanOverlay(origin,e.GetPosition(this)-start,moved);
+ };
+ MouseLeftButtonUp+=(s,e)=>{if(resizing||panButton==MouseButton.Left)ReleaseMouseCapture();};
+  MouseWheel+=(s,e)=>{if(panButton.HasValue||resizing)return;if(!located&&o.follow){o.follow=false;o.zoom=1;}o.zoom=Math.Max(1,Math.Min(16,o.zoom+Math.Sign(e.Delta)*.5));RefreshMaps();Save();};
+
+ }
  Overlay(bool test){
  WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;ResizeMode=ResizeMode.NoResize;Topmost=true;Title="UT-TFM";
- if(test)return;
+ AttachOverlayInput();if(test)return;
  try{o=json.Deserialize<Options>(File.ReadAllText(file))??new Options();}catch{}
  o.diameter=Limit(o.diameter==0?o.w:o.diameter,160,2160);
  o.w=Limit(o.w,160,3840);o.h=Limit(o.h,120,2160);o.shade=Limit(o.shade,0,100);o.map=Limit(o.map,0,maps.Length-1);
@@ -480,16 +513,6 @@ class Overlay:Window{
  tray=new F.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),Text="UT-TFM · 右键设置",Visible=true};
  tray.MouseClick+=(s,e)=>{if(e.Button==F.MouseButtons.Left)Restore();else Menu();};
  ShowInTaskbar=false;ShowActivated=false;Closing+=(s,e)=>{if(!ending){e.Cancel=true;Hide();RefreshMaps();}};
- MouseRightButtonUp+=(s,e)=>Menu();
- Point start=new Point(),origin=new Point();double startW=0,startH=0;
- MouseEnter+=(s,e)=>InvalidateVisual();MouseLeave+=(s,e)=>InvalidateVisual();
- LostMouseCapture+=(s,e)=>{if(resizing){resizing=false;Save();RefreshMaps();}};
- MouseLeftButtonDown+=(s,e)=>{if(AtGrip(e.GetPosition(this))){resizing=true;start=e.GetPosition(this);startW=Width;startH=Height;CaptureMouse();return;}if(Keyboard.Modifiers!=ModifierKeys.Shift){if(o.locked)return;DragMove();Save();return;}start=e.GetPosition(this);origin=center;CaptureMouse();};
- MouseMove+=(s,e)=>{Cursor=resizing||AtGrip(e.GetPosition(this))?Cursors.SizeNWSE:Cursors.Arrow;
- if(resizing){var diff=e.GetPosition(this)-start;SetSize((int)(startW+(o.round?(diff.X+diff.Y)/1.68:diff.X)),(int)(startH+diff.Y));return;}
- if(IsMouseCaptured&&scale>0&&e.LeftButton==MouseButtonState.Pressed){o.follow=false;var p=origin-(e.GetPosition(this)-start)/scale;center=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));RefreshMaps();}};
- MouseLeftButtonUp+=(s,e)=>{ReleaseMouseCapture();Save();};
- MouseWheel+=(s,e)=>{if(!located&&o.follow){o.follow=false;o.zoom=1;}o.zoom=Math.Max(1,Math.Min(16,o.zoom+Math.Sign(e.Delta)*.5));RefreshMaps();Save();};
  timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(s,e)=>Scan();timer.Start();
  CreateHost();
  }
@@ -529,6 +552,11 @@ class Overlay:Window{
  foreach(var map in maps)win.SelectMap(Array.IndexOf(maps,map));win.SelectMap(0);
  if(win.IsVisible||!win.host.IsVisible)throw new Exception("startup");
  win.Toggle();win.host.WindowState=WindowState.Minimized;
+ win.scale=2;win.o.follow=true;win.located=false;var origin=win.center;
+ if(win.PanOverlay(origin,new Vector(1,1),false)||!win.o.follow)throw new Exception("click");
+ if(!win.PanOverlay(origin,new Vector(20,-10),false)||win.center!=origin-new Vector(10,-5)||win.o.follow||win.o.zoom!=1)throw new Exception("pan");
+ win.o.follow=true;
+ Console.WriteLine("Overlay pan OK");
  if(!win.AtGrip(win.Grip(win.ActualWidth,win.ActualHeight)))throw new Exception("grip");win.o.locked=true;if(win.AtGrip(win.Grip(win.ActualWidth,win.ActualHeight)))throw new Exception("lock");if(!win.IsVisible||!win.Topmost)throw new Exception("minimized");
  win.Toggle();
  if(win.IsVisible||!win.timer.IsEnabled||!win.Locate("test_215, 3, 145_0, 0, 0, 1_8.png"))throw new Exception("hidden tracking");
