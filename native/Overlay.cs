@@ -25,7 +25,7 @@ public class Map {public string name,svg,title,players;public double time,north;
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
 public class Goal {public int map,level;public string name;public bool pinned,done;public double x,y;}
-public class Options {public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -163,7 +163,7 @@ class Overlay:Window{
  Point center=main?mainCenter:this.center;if(main)mainScale=scale;else this.scale=scale;
  var view=new Matrix(scale,0,0,scale,mid.X-center.X*scale,mid.Y-center.Y*scale);
  view.RotateAt(rotation,mid.X,mid.Y);
- d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);d.Pop();
+ d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);if(o.satellite)DrawSatellite(d,view,w,h,scale,main);d.Pop();
  var hits=main?mainHits:miniHits;hits.Clear();
  var taken=new List<Rect>();
  foreach(var p in m.points){
@@ -371,6 +371,7 @@ class Overlay:Window{
    Caption(body,"楼层");var levels=Line(body,5);ControlButton(levels,"自动",()=>o.auto=true,o.auto);
    foreach(var f in m.floors)ControlButton(levels,f.n<0?"B1":f.n+"F",()=>{o.auto=false;floor=f.n;Build();},!o.auto&&floor==f.n);
    Caption(body,"显示与定位");
+   Switch(body,"卫星图  ·  在线",o.satellite,ToggleSatellite);
    Switch(body,"自动跟随",o.follow,()=>{o.follow=!o.follow;if(o.follow&&located)center=mainCenter=player;});
    Switch(body,"彩色地图",o.color,()=>{o.color=!o.color;Build();});
    Switch(body,"地点名称",o.names,()=>SetLayer(0,!o.names));Switch(body,"PMC 撤离点",o.exits,()=>SetLayer(1,!o.exits));
@@ -383,6 +384,112 @@ class Overlay:Window{
   }
   panel.Child=shell;
  }
+
+ // Tile calibration from the-hideout/tarkov-dev src/data/maps.json.
+ // Both maps use the same rotated game axes, but have different origins.
+ sealed class Source {
+  public string root;public double factor,left,top;public int size,min;
+  public Source(string url,double a,double b,double d,int tile,int z){
+   root=url;factor=a;left=b;top=d;size=tile;min=z;
+  }
+  public Point Origin(Map map){return map.XY(new Spot())-new Vector(left/factor,top/factor);}
+ }
+ static readonly Dictionary<string,Source> sources=new Dictionary<string,Source>{
+  {"Customs/-1",new Source("https://assets.tarkov.dev/maps/customs_26-12-18/underground/",0.23896557775529176,168.6241482183996,136.3617596092633,256,2)},
+  {"Customs/1",new Source("https://assets.tarkov.dev/maps/customs_26-12-18/main/",0.23896557775529176,168.6241482183996,136.3617596092633,256,2)},
+  {"Customs/2",new Source("https://assets.tarkov.dev/maps/customs_26-12-18/2nd/",0.23896557775529176,168.6241482183996,136.3617596092633,256,2)},
+  {"Customs/3",new Source("https://assets.tarkov.dev/maps/customs_26-12-18/3rd/",0.23896557775529176,168.6241482183996,136.3617596092633,256,2)},
+  {"Woods/1",new Source("https://assets.tarkov.dev/maps/woods/main_0.16/",0.1855,112.95,167.85,256,2)},
+  {"Factory/-1",new Source("https://assets.tarkov.dev/maps/factory_v3/tunnels/",1.629765625,119.85296406250002,139.41015156250003,256,1)},
+  {"Factory/1",new Source("https://assets.tarkov.dev/maps/factory_v3/main/",1.629765625,119.85296406250002,139.41015156250003,256,1)},
+  {"Factory/2",new Source("https://assets.tarkov.dev/maps/factory_v3/2nd/",1.629765625,119.85296406250002,139.41015156250003,256,1)},
+  {"Factory/3",new Source("https://assets.tarkov.dev/maps/factory_v3/3rd/",1.629765625,119.85296406250002,139.41015156250003,256,1)},
+  {"Ground Zero/-1",new Source("https://assets.tarkov.dev/maps/groundzero/garage/",0.524,167.3,65.1,256,1)},
+  {"Ground Zero/1",new Source("https://assets.tarkov.dev/maps/groundzero/main_summer/",0.524,167.3,65.1,256,1)},
+  {"Ground Zero/2",new Source("https://assets.tarkov.dev/maps/groundzero/2nd/",0.524,167.3,65.1,256,1)},
+  {"Ground Zero/3",new Source("https://assets.tarkov.dev/maps/groundzero/3rd/",0.524,167.3,65.1,256,1)},
+  {"Interchange/1",new Source("https://assets.tarkov.dev/maps/interchange_summer/main/",0.23344884187488602,149.40725879992706,129.91593048969543,256,1)},
+  {"Shoreline/1",new Source("https://assets.tarkov.dev/maps/shoreline/main_summer/",0.16,83.2,111.1,256,2)},
+  {"Reserve/-1",new Source("https://assets.tarkov.dev/maps/reserve/bunkers/",0.395,122,137.65,256,2)},
+  {"Reserve/1",new Source("https://assets.tarkov.dev/maps/reserve/main/",0.395,122,137.65,256,2)},
+  {"The Lab/1",new Source("https://assets.tarkov.dev/maps/labs_v4/1st/",0.575,281.2,193.7,175,2)},
+  {"Terminal/1",new Source("https://maps.tarkov.dev/terminal/satellite/",0.2612244897959184,109.71428571428572,143.67346938775512,256,1)}
+ };
+ readonly Dictionary<string,ImageSource> images=new Dictionary<string,ImageSource>();
+ readonly Queue<string> order=new Queue<string>();
+ readonly HashSet<string> fetching=new HashSet<string>();
+ readonly Dictionary<string,DateTime> failed=new Dictionary<string,DateTime>();
+ Button satellite;
+ TextBlock satStatus;
+ Source CurrentSource(){
+  Source source;sources.TryGetValue(m.title+"/"+floor,out source);return source;
+ }
+ void ToggleSatellite(){o.satellite=!o.satellite;if(o.satellite)failed.Clear();RefreshMaps();}
+ static ImageSource DownloadTile(string url){
+  var req=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+  req.UserAgent="UT-TFM/1.0 (https://github.com/Huh-DIETHGOD/UT-TFM)";
+  req.Timeout=6500;req.ReadWriteTimeout=6500;req.AllowAutoRedirect=false;
+  using(var resp=(System.Net.HttpWebResponse)req.GetResponse())
+  using(var stream=resp.GetResponseStream())
+  using(var buffer=new MemoryStream()){
+   var bytes=new byte[8192];int n;
+   while((n=stream.Read(bytes,0,bytes.Length))>0){
+    if(buffer.Length+n>2097152)throw new InvalidDataException();buffer.Write(bytes,0,n);
+   }
+   buffer.Position=0;
+   var img=new System.Windows.Media.Imaging.BitmapImage();img.BeginInit();
+   img.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+   img.DecodePixelWidth=256;img.StreamSource=buffer;img.EndInit();img.Freeze();return img;
+  }
+ }
+ void FetchTile(string url){
+  if(fetching.Count>=5||!fetching.Add(url))return;
+  System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+   ImageSource image=null;
+   try{image=DownloadTile(url);}catch(Exception){ }
+   if(Dispatcher.HasShutdownStarted)return;
+   Dispatcher.BeginInvoke(new Action(()=>{
+    fetching.Remove(url);if(ending)return;
+    if(image==null){
+     if(failed.Count>=512)failed.Clear();
+     failed[url]=DateTime.UtcNow.AddMinutes(2);
+    }else{
+     if(images.Count>=192)images.Remove(order.Dequeue());
+     images[url]=image;order.Enqueue(url);failed.Remove(url);
+    }
+    if(o.satellite)RedrawPins();
+   }));
+  });
+ }
+ void DrawSatellite(DrawingContext dc,Matrix view,double w,double h,double ratio,bool main){
+  Source src=CurrentSource();if(src==null||!view.HasInverse)return;
+  var inv=view;inv.Invert();
+  Rect extent=new MatrixTransform(inv).TransformBounds(new Rect(0,0,w,h));
+  extent.Intersect(new Rect(0,0,m.W,m.H));if(extent.IsEmpty)return;
+  int zoom=Limit((int)Math.Ceiling(Math.Log(ratio/src.factor,2)),src.min,6);
+  double step=src.size/(src.factor*(1<<zoom));
+  while(zoom>src.min&&(extent.Width/step+2)*(extent.Height/step+2)>84){zoom--;step*=2;}
+  var origin=src.Origin(m);
+  int x0=(int)Math.Floor((extent.Left-origin.X)/step),x1=(int)Math.Floor((extent.Right-origin.X)/step);
+  int y0=(int)Math.Floor((extent.Top-origin.Y)/step),y1=(int)Math.Floor((extent.Bottom-origin.Y)/step);
+  int waiting=0,missing=0,ready=0;
+  dc.PushClip(new RectangleGeometry(new Rect(0,0,m.W,m.H)));
+  for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++){
+   string url=src.root+zoom+"/"+x+"/"+y+".png";
+   ImageSource tile;DateTime retry;
+   if(images.TryGetValue(url,out tile)){
+    var rect=new Rect(origin.X+x*step,origin.Y+y*step,step+.4/ratio,step+.4/ratio);
+    dc.DrawImage(tile,rect);ready++;
+   }else if(failed.TryGetValue(url,out retry)&&retry>DateTime.UtcNow)missing++;
+   else{waiting++;FetchTile(url);}
+  }
+  dc.Pop();
+  if(main&&satStatus!=null){
+   string state=waiting>0?"卫星图加载中…":missing==0?"卫星图  ·  Tarkov.dev":ready==0?"卫星图不可用，显示离线底图":"部分区域使用离线底图";
+   if(satStatus.Text!=state)satStatus.Text=state;
+  }
+ }
+
  Window host;
  MainView canvas;
  Button toggleButton,connectButton;
@@ -492,6 +599,8 @@ class Overlay:Window{
  }
  void RefreshMaps(){
   InvalidateVisual();if(canvas==null)return;
+  Active(satellite,o.satellite);satStatus.Visibility=o.satellite?Visibility.Visible:Visibility.Collapsed;
+  if(o.satellite&&CurrentSource()==null)satStatus.Text="本地图或楼层暂无卫星图，显示离线底图";
   canvas.InvalidateVisual();
   goalsButton.Content=dropping==null?"任务 "+LocalGoals().Count(g=>!g.done):"点击目标 · Esc 取消";
   Active(goalsButton,dropping!=null);
@@ -607,6 +716,10 @@ class Overlay:Window{
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(14)};area.Children.Add(tabs);
   Tool(tabs,"◧",()=>scroll.Visibility=scroll.IsVisible?Visibility.Collapsed:Visibility.Visible).ToolTip="收起 / 展开侧栏";
   floors=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(8,0,0,0)};tabs.Children.Add(floors);
+  satellite=Tool(tabs,"卫星图",ToggleSatellite);
+  satellite.ToolTip="在线卫星底图 · 再次点击返回离线地图";
+  satStatus=Txt("",12,Brushes.Cyan);satStatus.VerticalAlignment=VerticalAlignment.Top;satStatus.HorizontalAlignment=HorizontalAlignment.Left;
+  satStatus.Margin=new Thickness(17,56,0,0);satStatus.Background=B("#dc141414");satStatus.Padding=new Thickness(6,3,6,3);satStatus.IsHitTestVisible=false;area.Children.Add(satStatus);
   goalsButton=Tool(tabs,"任务",()=>{dropping=null;OpenPanel(goalsButton,3);});
   dial=Txt("N\n▲\n▽",16,Brushes.Cyan);dial.TextAlignment=TextAlignment.Center;dial.RenderTransformOrigin=new Point(.5,.5);dial.Margin=new Thickness(20);dial.VerticalAlignment=VerticalAlignment.Top;dial.HorizontalAlignment=HorizontalAlignment.Right;area.Children.Add(dial);
   var tools=new StackPanel{VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(16,16,16,38)};area.Children.Add(tools);
@@ -691,6 +804,17 @@ class Overlay:Window{
  maps=json.Deserialize<Map[]>(Read("maps.json"));
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
+ if(args.Contains("--satellite")){
+  foreach(var map in maps){
+   win.SelectMap(Array.IndexOf(maps,map));var src=win.CurrentSource();if(src==null)continue;
+   var origin=src.Origin(map);double step=src.size/(src.factor*8);
+   int x=(int)Math.Floor((map.W*.5-origin.X)/step),y=(int)Math.Floor((map.H*.5-origin.Y)/step);
+   var uri=src.root+"3/"+x+"/"+y+".png";
+   try{var img=DownloadTile(uri);Console.WriteLine("Satellite "+map.title+" "+img.Width+" OK");}
+   catch(Exception ex){Console.WriteLine("Satellite "+map.title+" "+ex.Message);}
+  }
+  return;
+ }
  foreach(bool color in new[]{false,true})for(int i=0;i<maps.Length;i++){win.o.color=color;win.SelectMap(i);foreach(var f in win.m.floors){win.floor=f.n;win.Build();if(win.scene.Bounds.IsEmpty)throw new Exception("empty");n++;}foreach(var p in win.m.points)win.GetFloor(p);}
  win.SelectMap(0);if(!win.Locate("test_200, 7, 150_0, 0, 0, 1_8.png")||win.floor!=3)throw new Exception("position");
  win.SelectMap(0);foreach(bool round in new[]{true,false}){win.o.round=round;var dv=new DrawingVisual();using(var dc=dv.RenderOpen())win.Paint(dc,400,400);var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(400,400,96,96,PixelFormats.Pbgra32);bmp.Render(dv);var data=new byte[640000];bmp.CopyPixels(data,1600,0);Console.WriteLine("Circle="+round+" corner="+data[3]+" center="+data[320803]);if((round&&data[3]!=0)||data[320803]<100)throw new Exception("alpha");}Console.WriteLine(n+" layers OK");
