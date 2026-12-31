@@ -84,10 +84,29 @@ class Overlay:Window{
  }
 
  public class RiskMap {public string id;public Spot[] points;}
+ // Each named spawn group gets one oriented envelope, padded six game metres.
+ static Spot SpawnBlock(Spot[] group,int number){
+  Vector axis=new Vector(1,0);double longest=0;
+  foreach(var a in group)foreach(var b in group){
+   var diff=new Vector(b.x-a.x,b.z-a.z);
+   if(diff.LengthSquared>longest){longest=diff.LengthSquared;axis=diff;}
+  }
+  axis.Normalize();var cross=new Vector(-axis.Y,axis.X);
+  var along=group.Select(p=>p.x*axis.X+p.z*axis.Y).ToArray();
+  var across=group.Select(p=>p.x*cross.X+p.z*cross.Y).ToArray();
+  double l=along.Min()-6,r=along.Max()+6,t=across.Min()-6,bottom=across.Max()+6;
+  var mid=axis*((l+r)/2)+cross*((t+bottom)/2);
+  var corners=new[]{axis*l+cross*t,axis*r+cross*t,axis*r+cross*bottom,axis*l+cross*bottom};
+  return new Spot{k="marksman",zone=group[0].zone,x=mid.X,z=mid.Y,y=group.Average(p=>p.y),
+   t="狙击 SCAV 参考区 "+number+" · "+group.Length+" 个候选点",
+   outline=corners.Select(v=>new[]{v.X,v.Y}).ToArray()};
+ }
  static void ReadRisks(){
   foreach(var data in json.Deserialize<RiskMap[]>(Read("hazards.json"))){
    var map=maps.First(t=>t.id==data.id);
-   map.risks=new[]{new GeometryGroup{FillRule=FillRule.Nonzero},new GeometryGroup{FillRule=FillRule.Nonzero}};
+   var blocks=data.points.Where(p=>p.k=="marksman").GroupBy(p=>p.zone).Select((g,i)=>SpawnBlock(g.ToArray(),i+1));
+   data.points=data.points.Where(p=>p.k!="marksman").Concat(blocks).ToArray();
+   map.risks=new[]{new GeometryGroup{FillRule=FillRule.Nonzero},new GeometryGroup{FillRule=FillRule.Nonzero},new GeometryGroup{FillRule=FillRule.Nonzero}};
    foreach(var point in data.points){
     if(point.outline==null)continue;
     var shape=new StreamGeometry{FillRule=FillRule.Nonzero};
@@ -97,7 +116,7 @@ class Overlay:Window{
       if(n==0)path.BeginFigure(xy,true,true);else path.LineTo(xy,true,false);
      }
     }
-    shape.Freeze();point.area=shape;map.risks[point.k=="mine"?0:1].Children.Add(shape);
+    shape.Freeze();point.area=shape;map.risks[point.k=="mine"?0:point.k=="boundary"?1:2].Children.Add(shape);
    }
    foreach(var group in map.risks)group.Freeze();
    map.points=map.points.Concat(data.points).ToArray();
@@ -106,37 +125,23 @@ class Overlay:Window{
  static readonly Brush mineInk=new SolidColorBrush(Color.FromArgb(84,255,29,40));
  static readonly Brush boundaryInk=new SolidColorBrush(Color.FromArgb(61,255,144,12));
  static Brush RiskColor(int index){return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
- void DrawRiskAreas(DrawingContext dc,double ratio){
+ static readonly Brush scavInk=new SolidColorBrush(Color.FromArgb(92,255,222,25));
+ void DrawRiskAreas(DrawingContext dc,double ratio,Spot selected){
   if(floor!=1||ratio<=0)return;
   dc.PushClip(new RectangleGeometry(new Rect(0,0,m.W,m.H)));
-  for(int index=8;index<=9;index++){
+  for(int index=8;index<=10;index++){
    if(!Enabled(index))continue;
    double pulse=Math.Max(0,until[index]-clock.ElapsedMilliseconds);
    var edge=new Pen(RiskColor(index),(1.35+(pulse>0?1.2*(1-Math.Cos(pulse*Math.PI/250)):0))/ratio);
    if(index==9)edge.DashStyle=DashStyles.Dash;
-   dc.DrawGeometry(index==8?mineInk:boundaryInk,edge,m.risks[index-8]);
+   dc.DrawGeometry(index==8?mineInk:index==9?boundaryInk:scavInk,edge,m.risks[index-8]);
+  }
+  if(selected!=null&&selected.area!=null&&Enabled(Array.IndexOf(keys,selected.k))){
+   dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(45,0,255,255)),new Pen(Brushes.Cyan,2.2/ratio),selected.area);
   }
   dc.Pop();
  }
- static void RiskSymbol(DrawingContext dc,int i,Point q){
-  var ink=RiskColor(i);var pen=new Pen(ink,1.8);
-  dc.PushTransform(new TranslateTransform(q.X,q.Y));
-  if(i==8){
-   dc.DrawGeometry(Brushes.Black,pen,Geometry.Parse("M0 -10 L10 8 -10 8 Z"));
-   dc.DrawLine(pen,new Point(0,-4),new Point(0,2));dc.DrawEllipse(ink,null,new Point(0,5),1,1);
-  }else{
-   dc.DrawEllipse(Brushes.Black,pen,new Point(),9,9);
-   for(int n=0;n<4;n++){
-    dc.DrawLine(pen,new Point(0,-12),new Point(0,-5));
-    dc.PushTransform(new RotateTransform(90));
-   }
-   for(int n=0;n<4;n++)dc.Pop();
-   if(i==10)dc.DrawEllipse(ink,null,new Point(),2.4,2.4);
-  }
-  dc.Pop();
- }
-
- Matrix mainViewMatrix,miniViewMatrix;
+  Matrix mainViewMatrix,miniViewMatrix;
  Point mainAreaPin,miniAreaPin;
  void DrawGoals(DrawingContext d,Matrix view,bool main){
   foreach(var g in LocalGoals().Where(t=>t.pinned&&!t.done&&t.level==floor)){
@@ -220,16 +225,16 @@ class Overlay:Window{
  Point center=main?mainCenter:this.center;if(main)mainScale=scale;else this.scale=scale;
  var view=new Matrix(scale,0,0,scale,mid.X-center.X*scale,mid.Y-center.Y*scale);
  view.RotateAt(rotation,mid.X,mid.Y);
- d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);if(o.satellite)DrawSatellite(d,view,w,h,scale,main);DrawRiskAreas(d,scale);d.Pop();
+ d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);if(o.satellite)DrawSatellite(d,view,w,h,scale,main);DrawRiskAreas(d,scale,main?mainTip:miniTip);d.Pop();
  if(main)mainViewMatrix=view;else miniViewMatrix=view;
  var hits=main?mainHits:miniHits;hits.Clear();
  var taken=new List<Rect>();
  foreach(var p in m.points){
- if(p.area!=null||(p.k=="marksman"&&floor!=1))continue;
+ if(p.area!=null)continue;
  var uv=m.XY(p);Point q=view.Transform(uv);
  if(q.Y< -32||q.Y>h+32||q.X< -128||q.X>w+128)continue;
- int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1||k==10)){
-  if(main||k==10)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
+ int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1)){
+  if(main)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
   hits.Add(new Hit(p,new Rect(q.X-12,q.Y-12,24,24),q));
  }
  if(o.names&&p.k=="label"&&(main||p.rank<16)){
@@ -687,8 +692,8 @@ class Overlay:Window{
  }
 
  static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman"};
- static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV"};
- static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","⊕"};
+ static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV 参考区"};
+ static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","▱"};
  bool Enabled(int i){if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
 
  sealed class Hit {
@@ -711,7 +716,7 @@ class Overlay:Window{
   if(floor==1&&inverse.HasInverse){
    inverse.Invert();var mapPoint=inverse.Transform(pt);
    if(main)mainAreaPin=mapPoint;else miniAreaPin=mapPoint;
-   foreach(var p in m.points)if(p.area!=null&&Enabled(Array.IndexOf(keys,p.k))&&p.area.Bounds.Contains(mapPoint)&&p.area.FillContains(mapPoint))near.Add(p);
+   foreach(var p in m.points)if(p.area!=null&&Enabled(Array.IndexOf(keys,p.k))&&p.area.Bounds.Contains(mapPoint)&&p.area.FillContains(mapPoint)){if(p.k=="marksman")near.Insert(0,p);else near.Add(p);}
   }
   Spot old=main?mainTip:miniTip;
   Spot chosen=near.Count==0?null:near[(near.IndexOf(old)+1)%near.Count];
@@ -753,7 +758,7 @@ class Overlay:Window{
    double room=Math.Sqrt(Math.Max(0,w*w/4-width*width/4))-3;
    y=Math.Max(h/2-room,Math.Min(h/2+room-height,y));
   }
-  dc.DrawEllipse(null,new Pen(Brushes.Cyan,2),q,14,14);
+  if(selected.area==null)dc.DrawEllipse(null,new Pen(Brushes.Cyan,2),q,14,14);
   dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(246,15,17,18)),new Pen(Brushes.Cyan,1),new Rect(x,y,width,height),6,6);
   dc.DrawText(info,new Point(x+10,y+6));dc.DrawText(name,new Point(x+10,y+10+info.Height));
  }
@@ -776,7 +781,7 @@ class Overlay:Window{
  readonly Dictionary<Spot,FormattedText> captions=new Dictionary<Spot,FormattedText>();
  static readonly Brush labelShade=new SolidColorBrush(Color.FromArgb(170,16,16,16));
  void Mark(DrawingContext dc,Point q,int i,bool selected){
-  int key=i==10?10:selected?100:i;DrawingGroup shape;
+  int key=selected?100:i;DrawingGroup shape;
   if(!icons.TryGetValue(key,out shape)){
    shape=new DrawingGroup();
    using(var draw=shape.Open())DrawSymbol(draw,new Point(),i,selected);
@@ -785,7 +790,7 @@ class Overlay:Window{
   dc.PushTransform(new TranslateTransform(q.X,q.Y));dc.DrawDrawing(shape);dc.Pop();
  }
  void DrawSymbol(DrawingContext dc,Point q,int i,bool selected){
-  if(i==10){RiskSymbol(dc,i,q);return;}
+
   var ink=selected||i==1?Brushes.Cyan:Brushes.LightGray;
   if(i==4&&!selected){
    dc.PushTransform(new TranslateTransform(q.X,q.Y));
@@ -850,7 +855,7 @@ class Overlay:Window{
   var s=query.Text.Trim();var list=new ContextMenu{Background=B("#171717"),PlacementTarget=query,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,MaxHeight=350};
   foreach(var p in m.points.Where(x=>!string.IsNullOrEmpty(x.t)&&x.t.IndexOf(s,StringComparison.OrdinalIgnoreCase)>=0)){
    int i=Array.IndexOf(keys,p.k);
-   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainZoom=3;floor=i>=8?1:GetFloor(p);Build();});
+   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainTip=p.area==null?null:p;mainAreaPin=mainCenter;mainZoom=3;floor=i>=8?1:GetFloor(p);Build();});
   }
   if(list.Items.Count==0)Item(list,"未找到匹配地点",null);
   list.IsOpen=true;
@@ -1007,6 +1012,21 @@ class Overlay:Window{
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
  win.TestTiles();
+ int covered=0;
+ foreach(var original in json.Deserialize<RiskMap[]>(Read("hazards.json"))){
+  var atlas=maps.First(mm=>mm.id==original.id);
+  foreach(var pt in original.points.Where(pp=>pp.k=="marksman")){
+   var block=atlas.points.Single(pp=>pp.k=="marksman"&&pp.zone==pt.zone);
+   if(!block.area.FillContains(atlas.XY(pt)))throw new Exception("missing spawn");
+   covered++;
+  }
+ }
+ win.SelectMap(Array.FindIndex(maps,mm=>mm.id=="streets-of-tarkov"));
+ win.mainViewMatrix=Matrix.Identity;
+ var stilo=win.m.points.Single(pp=>pp.zone=="ZoneSnipeStilo");
+ win.ChoosePin(true,win.m.XY(stilo));
+ if(win.mainTip!=stilo)throw new Exception("overlap hit");
+ Console.WriteLine("Spawn blocks "+covered+" points and overlap OK");
  win.SelectMap(0);var mine=win.m.points.First(p=>p.k=="mine");
  if(!mine.area.FillContains(win.m.XY(mine)))throw new Exception("mine outline");
  win.mainViewMatrix=Matrix.Identity;win.ChoosePin(true,win.m.XY(mine));
