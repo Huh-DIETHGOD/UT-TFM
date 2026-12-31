@@ -164,14 +164,18 @@ class Overlay:Window{
  var view=new Matrix(scale,0,0,scale,mid.X-center.X*scale,mid.Y-center.Y*scale);
  view.RotateAt(rotation,mid.X,mid.Y);
  d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);d.Pop();
+ var hits=main?mainHits:miniHits;hits.Clear();
  var taken=new List<Rect>();
  foreach(var p in m.points){
  var uv=m.XY(p);Point q=view.Transform(uv);
- int k=Array.IndexOf(keys,p.k);if(main&&k>=0&&Enabled(k)&&k!=0)Mark(d,q,k,p==focus);else if(!main&&o.exits&&p.k=="pmc"){d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);}
+ int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1)){
+  if(main)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
+  hits.Add(new Hit(p,new Rect(q.X-12,q.Y-12,24,24),q));
+ }
  if(o.names&&p.k=="label"&&(main||p.rank<16)){
  var label=new FormattedText(p.t,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),13,Brushes.White,1.0);
  var r=new Rect(q.X-label.Width/2-3,q.Y-10,label.Width+6,20);
- if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);
+ if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);hits.Add(new Hit(p,r,q));
  d.DrawRoundedRectangle(B("#aa101010"),null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
  DrawGoals(d,view,main);
  if(located){
@@ -197,6 +201,7 @@ class Overlay:Window{
    }
    d.DrawText(new FormattedText(caption,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),13,measuring?Brushes.Cyan:Brushes.White,1),new Point(18,h-33));
   }
+ PinEffects(d,hits,main?mainTip:miniTip,w,h,!main&&o.round);
  d.Pop();}
  static double Num(object v){return Convert.ToDouble(v);}
  static bool Between(double v,object a,object b){return v>=Math.Min(Num(a),Num(b))&&v<=Math.Max(Num(a),Num(b));}
@@ -227,7 +232,7 @@ class Overlay:Window{
  if(f==null||last==f.Name)return;last=f.Name;
  if(!Locate(f.Name))tray.ShowBalloonTip(2500,"UT-TFM","无法定位，请确认地图及截图文件名。",F.ToolTipIcon.Info);
  }catch(IOException){folder="";}catch(UnauthorizedAccessException){folder="";}finally{if(folder=="")RefreshMaps();}}
- void SelectMap(int i){dropping=null;focus=null;placing=measuring=false;marks.Clear();o.map=i;m=maps[i];mainZoom=1;mainCenter=center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
+ void SelectMap(int i){mainTip=miniTip=null;Array.Clear(until,0,8);pulses.Stop();dropping=null;focus=null;placing=measuring=false;marks.Clear();o.map=i;m=maps[i];mainZoom=1;mainCenter=center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
 
  static int Limit(int n,int low,int high){return Math.Min(high,Math.Max(low,n));}
  void SetSize(int w,int h){
@@ -368,7 +373,7 @@ class Overlay:Window{
    Caption(body,"显示与定位");
    Switch(body,"自动跟随",o.follow,()=>{o.follow=!o.follow;if(o.follow&&located)center=mainCenter=player;});
    Switch(body,"彩色地图",o.color,()=>{o.color=!o.color;Build();});
-   Switch(body,"地点名称",o.names,()=>o.names=!o.names);Switch(body,"PMC 撤离点",o.exits,()=>o.exits=!o.exits);
+   Switch(body,"地点名称",o.names,()=>SetLayer(0,!o.names));Switch(body,"PMC 撤离点",o.exits,()=>SetLayer(1,!o.exits));
    ControlButton(body,"浮窗复位全图",()=>{o.follow=false;o.zoom=1;center=new Point(m.W/2,m.H/2);});
   }else if(page==3){TaskPage(body);}else{
    Caption(body,"截图定位");ControlButton(body,folder==""?"连接游戏截图目录":"断开并清除位置",()=>{Dismiss();if(folder=="")Connect();else{folder="";SelectMap(o.map);}});
@@ -398,7 +403,70 @@ class Overlay:Window{
  static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关"};
  static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ"};
  bool Enabled(int i){return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
- void SetLayer(int i,bool on){if(i==0)o.names=on;else if(i==1)o.exits=on;else if(on)o.bits|=1<<i;else o.bits&=~(1<<i);}
+
+ sealed class Hit {
+  public Spot spot;public Rect box;public Point at;
+  public Hit(Spot s,Rect r,Point q){spot=s;box=r;at=q;}
+ }
+ readonly List<Hit> mainHits=new List<Hit>(),miniHits=new List<Hit>();
+ Spot mainTip,miniTip;
+ readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
+ readonly long[] until=new long[8];
+ readonly DispatcherTimer pulses=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
+ void RedrawPins(){InvalidateVisual();if(canvas!=null)canvas.InvalidateVisual();}
+ void TickPins(){
+  if(!until.Any(t=>t>clock.ElapsedMilliseconds))pulses.Stop();
+  RedrawPins();
+ }
+ void ChoosePin(bool main,Point pt){
+  var near=(main?mainHits:miniHits).Where(h=>h.box.Contains(pt)).OrderBy(h=>(h.at-pt).LengthSquared).Select(h=>h.spot).ToList();
+  Spot old=main?mainTip:miniTip;
+  Spot chosen=near.Count==0?null:near[(near.IndexOf(old)+1)%near.Count];
+  if(main)mainTip=chosen;else miniTip=chosen;
+  RedrawPins();
+ }
+ static string PinTitle(Spot p){
+  string title=(p.t??"").Trim();
+  if(title.Length==0)return labels[Array.IndexOf(keys,p.k)];
+  return (p.k=="pmc"||p.k=="scav")&&!title.Contains("撤离")?title+"撤离点":title;
+ }
+ void PinEffects(DrawingContext dc,List<Hit> hits,Spot selected,double w,double h,bool round){
+  long now=clock.ElapsedMilliseconds;
+  if(pulses.IsEnabled)foreach(var hit in hits){
+   long left=until[Array.IndexOf(keys,hit.spot.k)]-now;if(left<=0)continue;
+   double intensity=.5-.5*Math.Cos(left*Math.PI/250);
+   dc.PushOpacity(.14+.86*intensity);
+   var pad=hit.box;pad.Inflate(3+4*intensity,3+4*intensity);
+   dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(40,0,255,255)),new Pen(Brushes.Cyan,2),pad,pad.Height/2,pad.Height/2);
+   dc.Pop();
+  }
+  if(selected==null||w<80||h<80)return;
+  var target=hits.FirstOrDefault(v=>v.spot==selected);
+  if(target==null)return;
+  var q=target.at;if(q.X<0||q.Y<0||q.X>w||q.Y>h)return;
+  var limit=Math.Min(280,round?w*.72:w-16);
+  var name=new FormattedText(PinTitle(selected),CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),14,Brushes.White,1);
+  name.MaxTextWidth=limit-20;name.MaxLineCount=2;name.Trimming=TextTrimming.CharacterEllipsis;
+  var kind=labels[Array.IndexOf(keys,selected.k)];
+  if(located&&w>240)kind+="   ·   "+(m.XY(selected)-player).Length.ToString("0")+" m";
+  var info=new FormattedText(kind,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),12,Brushes.Cyan,1);
+  info.MaxTextWidth=limit-20;
+  double width=Math.Min(limit,Math.Max(name.Width,info.Width)+20),height=name.Height+info.Height+18;
+  double x=Math.Max(6,Math.Min(w-width-6,q.X-width/2)),y=q.Y>height+24?q.Y-height-18:q.Y+18;
+  y=Math.Max(6,Math.Min(h-height-6,y));
+  if(round){
+   x=(w-width)/2;
+   double room=Math.Sqrt(Math.Max(0,w*w/4-width*width/4))-3;
+   y=Math.Max(h/2-room,Math.Min(h/2+room-height,y));
+  }
+  dc.DrawEllipse(null,new Pen(Brushes.Cyan,2),q,14,14);
+  dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(246,15,17,18)),new Pen(Brushes.Cyan,1),new Rect(x,y,width,height),6,6);
+  dc.DrawText(info,new Point(x+10,y+6));dc.DrawText(name,new Point(x+10,y+10+info.Height));
+ }
+ void SetLayer(int i,bool on){
+  if(on&&!Enabled(i)){until[i]=clock.ElapsedMilliseconds+1500;pulses.Start();}
+  if(!on){until[i]=0;if(mainTip!=null&&mainTip.k==keys[i])mainTip=null;if(miniTip!=null&&miniTip.k==keys[i])miniTip=null;}
+ if(i==0)o.names=on;else if(i==1)o.exits=on;else if(on)o.bits|=1<<i;else o.bits&=~(1<<i);}
  Button[] rows=new Button[10];
  Button card,all,manual,maxBtn;
  TextBlock hint,dial,coords;
@@ -554,18 +622,19 @@ class Overlay:Window{
    double z=m.rotation==90?m.bounds[1][1]-p.X:m.rotation==270?m.bounds[0][1]+p.X:m.bounds[0][1]+p.Y;
    coords.Text=String.Format("X  {0:F1}    Z  {1:F1}      /      {2:F1}×        ·    Tarkov.dev  /  Shebuka",x,z,mainZoom);};
   Point initial=new Point(),basePoint=new Point();
+  bool draggedPin=false;
   canvas.MouseLeftButtonDown+=(s,e)=>{
    if(dropping!=null){
     var target=World(e.GetPosition(canvas));if(target.X<0||target.X>m.W||target.Y<0||target.Y>m.H)return;
     dropping.x=target.X;dropping.y=target.Y;dropping.level=floor;dropping.pinned=true;dropping=null;Save();RefreshMaps();return;
    }
-   if(measuring){if(marks.Count==2)marks.Clear();marks.Add(World(e.GetPosition(canvas)));canvas.InvalidateVisual();return;}if(placing){player=World(e.GetPosition(canvas));located=true;placing=false;yaw=0;if(o.follow)center=player;RefreshMaps();return;}Keyboard.ClearFocus();initial=e.GetPosition(canvas);basePoint=mainCenter;canvas.CaptureMouse();};
-  canvas.MouseLeftButtonUp+=(s,e)=>canvas.ReleaseMouseCapture();
-  canvas.MouseMove+=(s,e)=>{if(canvas.IsMouseCaptured&&mainScale>0){var p=basePoint-Unturn(e.GetPosition(canvas)-initial)/mainScale;mainCenter=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));canvas.InvalidateVisual();}};
+   if(measuring){if(marks.Count==2)marks.Clear();marks.Add(World(e.GetPosition(canvas)));canvas.InvalidateVisual();return;}if(placing){player=World(e.GetPosition(canvas));located=true;placing=false;yaw=0;if(o.follow)center=player;RefreshMaps();return;}Keyboard.ClearFocus();draggedPin=false;initial=e.GetPosition(canvas);basePoint=mainCenter;canvas.CaptureMouse();};
+  canvas.MouseLeftButtonUp+=(s,e)=>{if(!canvas.IsMouseCaptured)return;var pt=e.GetPosition(canvas);canvas.ReleaseMouseCapture();if(!draggedPin&&(pt-initial).Length<4)ChoosePin(true,pt);};
+  canvas.MouseMove+=(s,e)=>{if(canvas.IsMouseCaptured&&mainScale>0){if(!draggedPin&&(e.GetPosition(canvas)-initial).Length<4)return;draggedPin=true;var p=basePoint-Unturn(e.GetPosition(canvas)-initial)/mainScale;mainCenter=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));canvas.InvalidateVisual();}};
   canvas.MouseWheel+=(s,e)=>{double old=mainZoom;mainZoom=Math.Min(16,Math.Max(1,old*Math.Pow(1.25,Math.Sign(e.Delta))));var v=e.GetPosition(canvas)-new Point(canvas.ActualWidth/2,canvas.ActualHeight/2);mainCenter+=Unturn(v)*((1-old/mainZoom)/mainScale);if(mainZoom==1)mainCenter=new Point(m.W/2,m.H/2);canvas.InvalidateVisual();};
   canvas.MouseRightButtonUp+=(s,e)=>Menu();
-  host.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.F8&&!e.IsRepeat){PassClicks(!pass);e.Handled=true;return;}if(e.Key==Key.Escape){dropping=null;placing=measuring=false;marks.Clear();Keyboard.ClearFocus();RefreshMaps();}if(query.IsKeyboardFocused)return;if(e.Key==Key.OemQuestion){query.Focus();e.Handled=true;}if(e.Key==Key.P&&!e.IsRepeat){Toggle();e.Handled=true;}};
-  host.Closed+=(s,e)=>{ending=true;Dismiss();timer.Stop();if(tray!=null){tray.Dispose();Save();}if(IsVisible)Hide();};
+  host.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.F8&&!e.IsRepeat){PassClicks(!pass);e.Handled=true;return;}if(e.Key==Key.Escape){mainTip=miniTip=null;dropping=null;placing=measuring=false;marks.Clear();Keyboard.ClearFocus();RefreshMaps();}if(query.IsKeyboardFocused)return;if(e.Key==Key.OemQuestion){query.Focus();e.Handled=true;}if(e.Key==Key.P&&!e.IsRepeat){Toggle();e.Handled=true;}};
+  host.Closed+=(s,e)=>{ending=true;Dismiss();pulses.Stop();timer.Stop();if(tray!=null){tray.Dispose();Save();}if(IsVisible)Hide();};
   RefreshMaps();
  }
  bool PanOverlay(Point origin,Vector delta,bool moved){
@@ -590,7 +659,9 @@ class Overlay:Window{
 
  MouseEnter+=(s,e)=>InvalidateVisual();MouseLeave+=(s,e)=>InvalidateVisual();
  LostMouseCapture+=(s,e)=>{panButton=null;Cursor=Cursors.Arrow;if(resizing||moved){resizing=moved=false;Save();RefreshMaps();}};
- MouseLeftButtonDown+=(s,e)=>{if(panButton.HasValue)return;if(AtGrip(e.GetPosition(this))){resizing=true;start=e.GetPosition(this);startW=Width;startH=Height;CaptureMouse();return;}if(Keyboard.Modifiers!=ModifierKeys.Shift){if(o.locked)return;DragMove();Save();return;}start=e.GetPosition(this);origin=center;if(CaptureMouse())panButton=MouseButton.Left;};
+ MouseLeftButtonDown+=(s,e)=>{if(panButton.HasValue)return;if(AtGrip(e.GetPosition(this))){resizing=true;start=e.GetPosition(this);startW=Width;startH=Height;CaptureMouse();return;}if(Keyboard.Modifiers!=ModifierKeys.Shift){var at=e.GetPosition(this);double oldLeft=Left,oldTop=Top;
+ if(!o.locked){DragMove();Save();}
+ if(Math.Abs(oldLeft-Left)<4&&Math.Abs(oldTop-Top)<4)ChoosePin(false,at);return;}start=e.GetPosition(this);origin=center;if(CaptureMouse())panButton=MouseButton.Left;};
  MouseMove+=(s,e)=>{Cursor=panButton.HasValue?Cursors.SizeAll:resizing||AtGrip(e.GetPosition(this))?Cursors.SizeNWSE:Cursors.Arrow;
  if(resizing){var diff=e.GetPosition(this)-start;SetSize((int)(startW+(o.round?(diff.X+diff.Y)/1.68:diff.X)),(int)(startH+diff.Y));return;}
  if(!panButton.HasValue||!IsMouseCaptured)return;
@@ -603,7 +674,7 @@ class Overlay:Window{
  }
  Overlay(bool test){
  WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;ResizeMode=ResizeMode.NoResize;Topmost=true;Title="UT-TFM";
- AttachOverlayInput();if(test)return;
+ pulses.Tick+=(s,e)=>TickPins();AttachOverlayInput();if(test)return;
  try{o=json.Deserialize<Options>(File.ReadAllText(file))??new Options();}catch{}
  o.diameter=Limit(o.diameter==0?o.w:o.diameter,160,2160);
  o.opacity=Math.Max(.05,Math.Min(1,o.opacity));o.goals=o.goals??new List<Goal>();o.mode=Limit(o.mode,0,2);o.angle=Limit(o.angle,0,359);o.w=Limit(o.w,160,3840);o.h=Limit(o.h,120,2160);o.shade=Limit(o.shade,0,100);o.map=Limit(o.map,0,maps.Length-1);
@@ -637,6 +708,18 @@ class Overlay:Window{
  var saved=json.Deserialize<Options>(json.Serialize(win.o));if(saved.diameter!=387||saved.w!=563||saved.h!=296)throw new Exception("preferences");
  win.SetSize(10,10);if(win.Width!=160)throw new Exception("limits");win.SetSize(387,387);
  win.panel=new System.Windows.Controls.Primitives.Popup();
+ var checkpoint=win.m.points.First(p=>p.k=="pmc"&&p.t=="RUAF路障");
+ if(PinTitle(checkpoint)!="RUAF路障撤离点")throw new Exception("pin label");
+ win.SetLayer(2,true);
+ if(!win.pulses.IsEnabled||win.until[2]<=win.clock.ElapsedMilliseconds)throw new Exception("flash");
+ win.mainHits.Clear();var markPt=new Point(25,25);
+ win.mainHits.Add(new Hit(checkpoint,new Rect(15,15,20,20),markPt));
+ var other=win.m.points.First(p=>p.k=="scav"&&p.t==checkpoint.t);
+ win.mainHits.Add(new Hit(other,new Rect(15,15,20,20),markPt));
+ win.ChoosePin(true,markPt);if(win.mainTip!=checkpoint)throw new Exception("pin click");
+ win.ChoosePin(true,markPt);if(win.mainTip!=other)throw new Exception("stacked pins");
+ win.SetLayer(2,false);if(win.mainTip!=null||win.until[2]!=0)throw new Exception("hide");
+ win.mainHits.Clear();
  win.o.goals.Add(new Goal{name="Test",map=0,pinned=true,level=1,x=50,y=70});
  if(json.Deserialize<Options>(json.Serialize(win.o)).goals[0].y!=70)throw new Exception("task persistence");
  for(int a=0;a<360;a++){

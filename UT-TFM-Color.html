@@ -535,7 +535,7 @@ function loadMap(id) {
     const el=document.createElement('button');
     el.className='mark '+p.k;
     el.style.setProperty('--color',kinds[p.k][1]);
-    el.setAttribute('aria-label',p.t);
+    el.setAttribute('aria-label',pinName(p));
     if(p.k==='label')el.textContent=p.t;else el.innerHTML=icon(p.k);
     const item={...p,index,el,uv:proj.project(p),floor:p.level??Navigation.level(map,p)};
     el.onclick=e=>{if(dragged||measuring)return;e.stopPropagation();showInfo(item)};
@@ -566,6 +566,23 @@ function cycleLevel(dir){
   const index=map.floors.findIndex(f=>f.n===level);
   setLevel(map.floors[clamp(index+dir,0,map.floors.length-1)].n);
 }
+function pinName(p){
+  return (p.k==='pmc'||p.k==='scav')&&!p.t.includes('撤离')?p.t+'撤离点':p.t;
+}
+function pulseLayer(k){
+  const group=items.filter(p=>p.k===k);
+  for(const p of group)p.pulse?.cancel();
+  if(!pref.layers.includes(k))return;
+  requestAnimationFrame(()=>{
+    if(!pref.layers.includes(k))return;
+    for(const p of group){
+      if(p.el.hidden||!p.el.isConnected||!p.el.animate)continue;
+      p.pulse?.cancel();
+      const dim='0 0 0 0 #00ffff00,0 0 0 #00ffff00';
+      p.pulse=p.el.animate([{boxShadow:dim},{boxShadow:'0 0 0 3px #00ffff,0 0 18px #00ffffaa'},{boxShadow:dim}],{duration:500,iterations:3,easing:'ease-in-out'});
+    }
+  });
+}
 function layerButtons(){
   const list=Object.keys(kinds).filter(k=>items.some(p=>p.k===k));
   $('layers').innerHTML=list.map(k=>{
@@ -577,11 +594,11 @@ function layerButtons(){
     const k=btn.dataset.layer;
     pref.layers=pref.layers.includes(k)?pref.layers.filter(v=>v!==k):[...pref.layers,k];
     if(active?.k===k)clearInfo();
-    layerButtons();save();schedule();
+    layerButtons();save();schedule();pulseLayer(k);
     $('layers').querySelector('[data-layer="'+k+'"]').focus({preventScroll:true});
   });
 }
-$('all').onclick=()=>{pref.layers=$('all').textContent==='全部隐藏'?[]:Object.keys(kinds);clearInfo();save();layerButtons();schedule()};
+$('all').onclick=()=>{pref.layers=$('all').textContent==='全部隐藏'?[]:Object.keys(kinds);clearInfo();save();layerButtons();schedule();Object.keys(kinds).forEach(pulseLayer)};
 function clearSearch(){$('search').value='';$('filterArea').hidden=false;$('results').hidden=true}
 $('clearSearch').onclick=clearSearch;
 $('search').oninput=()=>{
@@ -592,7 +609,7 @@ $('search').oninput=()=>{
   $('items').innerHTML=found.length?found.map(p=>'<button class="result" data-index="'+p.index+'" style="--color:'+kinds[p.k][1]+'">'+icon(p.k)+esc(p.t)+'<small>'+kinds[p.k][0]+'</small></button>').join(''):'<p>没有匹配地点，试试其他名称。</p>';
   $('items').querySelectorAll('button').forEach(btn=>btn.onclick=()=>{
     const p=items[+btn.dataset.index];
-    if(!pref.layers.includes(p.k)){pref.layers.push(p.k);save();layerButtons()}
+    if(!pref.layers.includes(p.k)){pref.layers.push(p.k);save();layerButtons();requestAnimationFrame(()=>pulseLayer(p.k))}
     if(compact())drawer(false);clearSearch();stopMeasure();
     if(p.floor)setLevel(p.floor);
     [px,py]=p.uv;zoom=Math.max(zoom,2.2);showInfo(p);
@@ -713,7 +730,7 @@ function showInfo(item){
   if(item.k==='boss')note='可能刷新区域，无法反映本局实况。';
   if(item.k==='spawn')note='相邻小队出生点的代表位置。';
   if(position&&item!==position)note='距定位点 '+Math.round(Math.hypot(position.x-item.x,position.z-item.z))+' m · 直线距离';
-  $('popup').innerHTML='<button aria-label="关闭详情">'+icon('x')+'</button><small class="category" style="--color:'+color+'">'+icon(item.k||'target')+category+'</small><strong>'+esc(item.t)+'</strong><small>X '+fmt(item.x)+'　Z '+fmt(item.z)+(item.floor?'　'+floorName(item.floor):'')+'</small><small>'+esc(note)+'</small>';
+  $('popup').innerHTML='<button aria-label="关闭详情">'+icon('x')+'</button><small class="category" style="--color:'+color+'">'+icon(item.k||'target')+category+'</small><strong>'+esc(pinName(item))+'</strong><small>X '+fmt(item.x)+'　Z '+fmt(item.z)+(item.floor?'　'+floorName(item.floor):'')+'</small><small>'+esc(note)+'</small>';
   $('popup').hidden=false;$('popup').querySelector('button').onclick=clearInfo;schedule();
 }
 function showCoords(pt){
