@@ -6,7 +6,15 @@
 
 Windows x64 · .NET Framework 4.8。下载后直接双击运行，常规地图和资源已内置，无需安装、解压或运行脚本。程序未签名。
 
-SHA-256 `F0AB8E80ED9957F94E84D490F8D0DADA4C56CAE18A979E16978CE8D232B28C75`
+SHA-256 `F51C2FB7734AA28FA73DEF91AD18A7DF836E7358F31BC7AFE93170EAEB90B804`
+
+## 危险区域与狙击 SCAV
+
+主地图左侧「地图图层」有三个独立开关，默认开启，选择 1F 查看。浮窗、卫星图和离线地图共用标记。单击区域或准星查看详情，开启浮窗穿透时请在主地图点击。
+
+- 半透明红色实线区为雷区，橙色虚线区为边界狙击区。
+- 黄色准星为狙击 SCAV 可能刷新点。重叠点位可放大或连续点击查看，不表示当局实际刷新情况。
+- 数据快照来自 [Tarkov.dev 常规地图数据](https://json.tarkov.dev/regular/maps)，含 207 个雷区多边形、104 个边界狙击区多边形。26 个狙击 SCAV 点位来自狙击类别和对应命名区域，森林、灯塔参考 [SPT 地图数据](https://github.com/sp-tarkov/server/tree/master/project/assets/database/locations) 中的 marksman 刷新区。参考点可能随版本变化，未覆盖的区域不代表安全。
 
 ## 卫星图
 
