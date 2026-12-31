@@ -14,7 +14,7 @@ using System.Web.Script.Serialization;
 using F=System.Windows.Forms;
 using System.Reflection;
 #pragma warning disable 0649
-public class Spot {public double[][] outline;public Geometry area;public string zone;public double x,y,z; public string k,t;public int rank;}
+public class Spot {public int stairFloor;public double[][] outline;public Geometry area;public string zone;public double x,y,z; public string k,t;public int rank;}
 public class Layer {public int n; public string id;public object[][] regions;}
 public class Map {public string id;public GeometryGroup[] risks;public string name,svg,title,players;public double time,north;public int rotation;public double[][] bounds;public Spot[] points;public Layer[] floors;
  public double W{get{return rotation==180?bounds[0][0]-bounds[1][0]:bounds[1][1]-bounds[0][1];}}
@@ -25,7 +25,7 @@ public class Map {public string id;public GeometryGroup[] risks;public string na
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
 public class Goal {public int map,level;public string name;public bool pinned,done;public double x,y;}
-public class Options {public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -124,7 +124,7 @@ class Overlay:Window{
  }
  static readonly Brush mineInk=new SolidColorBrush(Color.FromArgb(84,255,29,40));
  static readonly Brush boundaryInk=new SolidColorBrush(Color.FromArgb(61,255,144,12));
- static Brush RiskColor(int index){return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
+ static Brush RiskColor(int index){if(index==11)return stepInk;return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
  static readonly Brush scavInk=new SolidColorBrush(Color.FromArgb(92,255,222,25));
  void DrawRiskAreas(DrawingContext dc,double ratio,Spot selected){
   if(floor!=1||ratio<=0)return;
@@ -169,7 +169,7 @@ class Overlay:Window{
  static double D(string s){return double.Parse(s,CultureInfo.InvariantCulture);}
  static string attr(XElement e,string name){return (string)e.Attribute(name)??"";}
  static Dictionary<string,string> colors=new Dictionary<string,string>{
- {"land","#405749"},{"trees","#293f34"},{"building","#202827"},{"floor","#919488"},{"locked","#c18b47"},{"stairs","#ffbe59"},{"cement","#69706e"},{"rock","#888878"},{"water","#397797"},{"wood","#705843"},{"tarmac","#666c66"},{"gravel","#807560"},{"danger","#88e17761"}};
+ {"land","#405749"},{"trees","#293f34"},{"building","#202827"},{"floor","#919488"},{"locked","#c18b47"},{"stairs","#7d9096"},{"cement","#69706e"},{"rock","#888878"},{"water","#397797"},{"wood","#705843"},{"tarmac","#666c66"},{"gravel","#807560"},{"danger","#88e17761"}};
  static Dictionary<string,string> lines=new Dictionary<string,string>{{"fence","#bbbfac"},{"road_tarmac","#98988b"},{"road_gravel","#8d795b"},{"railroad","#202626"},{"powerline","#b9aa75"},{"map_border","#809387"}};
  void Draw(XElement e,DrawingContext dc,string fill,string stroke,double weight){
  var tag=e.Name.LocalName;
@@ -230,7 +230,7 @@ class Overlay:Window{
  var hits=main?mainHits:miniHits;hits.Clear();
  var taken=new List<Rect>();
  foreach(var p in m.points){
- if(p.area!=null)continue;
+ if(p.area!=null||p.k=="stairs")continue;
  var uv=m.XY(p);Point q=view.Transform(uv);
  if(q.Y< -32||q.Y>h+32||q.X< -128||q.X>w+128)continue;
  int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1)){
@@ -242,6 +242,7 @@ class Overlay:Window{
  var r=new Rect(q.X-label.Width/2-3,q.Y-10,label.Width+6,20);
  if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);hits.Add(new Hit(p,r,q));
  d.DrawRoundedRectangle(labelShade,null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
+ DrawSteps(d,view,w,h,main,hits);
  DrawGoals(d,view,main);
  if(located){
  var q=view.Transform(player);
@@ -691,10 +692,10 @@ class Overlay:Window{
   }
  }
 
- static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman"};
- static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV 参考区"};
- static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","▱"};
- bool Enabled(int i){if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
+ static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman","stairs"};
+ static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV 参考区","楼梯"};
+ static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","▱","⌁"};
+ bool Enabled(int i){if(i==11)return o.showStairs;if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
 
  sealed class Hit {
   public Spot spot;public Rect box;public Point at;
@@ -703,7 +704,7 @@ class Overlay:Window{
  readonly List<Hit> mainHits=new List<Hit>(),miniHits=new List<Hit>();
  Spot mainTip,miniTip;
  readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
- readonly long[] until=new long[11];
+ readonly long[] until=new long[12];
  readonly DispatcherTimer pulses=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
  void RedrawPins(){InvalidateVisual();if(canvas!=null)canvas.InvalidateVisual();}
  void TickPins(){
@@ -711,7 +712,7 @@ class Overlay:Window{
   RedrawPins();
  }
  void ChoosePin(bool main,Point pt){
-  var near=(main?mainHits:miniHits).Where(h=>h.box.Contains(pt)).OrderBy(h=>(h.at-pt).LengthSquared).Select(h=>h.spot).ToList();
+  var near=(main?mainHits:miniHits).Where(h=>h.box.Contains(pt)).OrderBy(h=>h.spot.k=="stairs").ThenBy(h=>(h.at-pt).LengthSquared).Select(h=>h.spot).ToList();
   var inverse=main?mainViewMatrix:miniViewMatrix;
   if(floor==1&&inverse.HasInverse){
    inverse.Invert();var mapPoint=inverse.Transform(pt);
@@ -765,9 +766,10 @@ class Overlay:Window{
  void SetLayer(int i,bool on){
   if(on&&!Enabled(i)){until[i]=clock.ElapsedMilliseconds+1500;pulses.Start();}
   if(!on){until[i]=0;if(mainTip!=null&&mainTip.k==keys[i])mainTip=null;if(miniTip!=null&&miniTip.k==keys[i])miniTip=null;}
+ if(i==11){o.showStairs=on;return;}
  if(i>=8){if(on)o.riskLayers|=1<<(i-8);else o.riskLayers&=~(1<<(i-8));return;}
  if(i==0)o.names=on;else if(i==1)o.exits=on;else if(on)o.bits|=1<<i;else o.bits&=~(1<<i);}
- Button[] rows=new Button[13];
+ Button[] rows=new Button[14];
  Button card,all,manual,maxBtn;
  TextBlock hint,dial,coords;
  StackPanel floors;
@@ -789,7 +791,97 @@ class Overlay:Window{
   }
   dc.PushTransform(new TranslateTransform(q.X,q.Y));dc.DrawDrawing(shape);dc.Pop();
  }
+
+ // Stairs are anchored in local SVG coordinates. Resolve nested definitions
+ // and transforms once, before rendering either map.
+ static readonly Brush stepInk=new SolidColorBrush(Color.FromArgb(219,189,211,218));
+ static readonly Brush stepShadow=new SolidColorBrush(Color.FromArgb(165,12,19,21));
+ static Geometry StepPath(){return Geometry.Parse("M-6 5 H-3 V2 H0 V-1 H3 V-4 H6");}
+ static void AddStep(Map map,int level,List<Spot> pins,Point pt,string direction){
+  if(pt.X<0||pt.Y<0||pt.X>map.W||pt.Y>map.H)return;
+  if(pins.Any(pin=>pin.stairFloor==level&&(map.XY(pin)-pt).Length<.6))return;
+  string prefix=(level<0?"B1":level+"F");
+  var spot=new Spot{k="stairs",stairFloor=level,t=prefix+" 楼梯 "+(pins.Count(pin=>pin.stairFloor==level)+1)+direction};
+  if(map.rotation==90){spot.x=map.bounds[0][0]-pt.Y;spot.z=map.bounds[1][1]-pt.X;}
+  else if(map.rotation==270){spot.x=map.bounds[1][0]+pt.Y;spot.z=map.bounds[0][1]+pt.X;}
+  else{spot.x=map.bounds[0][0]-pt.X;spot.z=map.bounds[0][1]+pt.Y;}
+  pins.Add(spot);
+ }
+ static void WalkSteps(Map map,int level,List<Spot> pins,Dictionary<string,XElement> refs,XElement el,Matrix mat,bool step,bool arrows,int depth){
+  if(depth>24)return;
+  var tag=el.Name.LocalName;
+  if(tag=="defs")return;
+  step|=attr(el,"class").Split(' ').Contains("stairs");
+  arrows|=map.id=="the-lab"&&attr(el,"id")=="Arrows";
+  if(!step&&!arrows&&tag!="g"&&tag!="use")return;
+  foreach(Match tr in Regex.Matches(attr(el,"transform"),@"(translate|scale)\(([^)]+)\)")){
+   var v=Regex.Split(tr.Groups[2].Value.Trim(),@"[,\s]+").Select(D).ToArray();
+   if(tr.Groups[1].Value=="scale")mat.ScalePrepend(v[0],v.Length>1?v[1]:v[0]);
+   else mat.TranslatePrepend(v[0],v.Length>1?v[1]:0);
+  }
+  if(tag=="g"){foreach(var child in el.Elements())WalkSteps(map,level,pins,refs,child,mat,step,arrows,depth+1);return;}
+  if(tag=="use"){
+   var link=el.Attributes().FirstOrDefault(a=>a.Name.LocalName=="href");XElement def;
+   if(link!=null&&refs.TryGetValue(link.Value,out def)){
+    double dx,dy;double.TryParse(attr(el,"x"),out dx);double.TryParse(attr(el,"y"),out dy);
+    mat.TranslatePrepend(dx,dy);WalkSteps(map,level,pins,refs,def,mat,step,arrows,depth+1);
+   }
+   return;
+  }
+  if(tag!="path")return;
+  string dir="";
+  if(arrows){
+   var style=attr(el,"style");
+   if(style.Contains("fill:red"))dir=" · 下行";else if(style.Contains("#0bb300"))dir=" · 上行";else return;
+  }
+  var path=PathGeometry.CreateFromGeometry(Geometry.Parse("F1 "+attr(el,"d")));
+  foreach(var fig in path.Figures){
+   var box=new PathGeometry(new[]{fig}).Bounds;
+   if(box.IsEmpty||box.Width<.01||box.Height<.01)continue;
+   AddStep(map,level,pins,mat.Transform(new Point(box.X+box.Width/2,box.Y+box.Height/2)),dir);
+  }
+ }
+ static void IndexSteps(){
+  foreach(var map in maps){
+   var pins=new List<Spot>();
+   if(map.svg.Contains("stairs")||map.id=="the-lab"){
+    var root=XElement.Parse(map.svg);
+    var refs=new Dictionary<string,XElement>();
+    foreach(var el in root.Descendants())if(attr(el,"id")!="")refs["#"+attr(el,"id")]=el;
+    var vb=attr(root,"viewBox").Split(' ').Select(D).ToArray();
+    var mat=new Matrix(map.W/vb[2],0,0,map.H/vb[3],0,0);
+    foreach(var f in map.floors)foreach(var el in root.Elements().Where(v=>attr(v,"id")==f.id||attr(v,"data-keep-with-group")==f.id))
+     WalkSteps(map,f.n,pins,refs,el,mat,false,false,0);
+   }
+   foreach(var exit in map.points.Where(p=>p.k=="pmc"&&p.t.Contains("楼梯")))AddStep(map,1,pins,map.XY(exit)," · "+exit.t);
+   map.points=map.points.Concat(pins).ToArray();
+  }
+ }
+ void DrawSteps(DrawingContext dc,Matrix view,double w,double h,bool main,List<Hit> hits){
+  if(!Enabled(11))return;
+  double zoom=main?mainZoom:(located||!o.follow?o.zoom:1);
+  double size=main?Math.Min(1.12,.72+.12*(zoom-1)):Math.Min(.94,.64+.09*(zoom-1));
+  var selected=main?mainTip:miniTip;
+  foreach(var p in m.points.Where(v=>v.stairFloor==floor&&v.k=="stairs").OrderByDescending(v=>v==selected||v==focus)){
+   var pt=view.Transform(m.XY(p));
+   if(pt.X<0||pt.Y<0||pt.X>w||pt.Y>h)continue;
+   if(hits.Any(a=>a.spot.k=="stairs"&&(a.at-pt).LengthSquared<144))continue;
+   var actual=pt;
+   if(hits.Any(a=>a.box.Contains(actual))){
+    pt.Y-=18;
+    if(pt.Y<6||hits.Any(a=>a.box.Contains(pt)))continue;
+   }
+   dc.PushTransform(new TranslateTransform(pt.X,pt.Y));dc.PushTransform(new ScaleTransform(size,size));
+   Mark(dc,new Point(),11,false);dc.Pop();dc.Pop();
+   hits.Add(new Hit(p,new Rect(pt.X-7,pt.Y-7,14,14),pt));
+  }
+ }
  void DrawSymbol(DrawingContext dc,Point q,int i,bool selected){
+  if(i==11){
+   var path=StepPath();
+   dc.DrawGeometry(null,new Pen(stepShadow,3.6),path);
+   dc.DrawGeometry(null,new Pen(stepInk,1.65),path);return;
+  }
 
   var ink=selected||i==1?Brushes.Cyan:Brushes.LightGray;
   if(i==4&&!selected){
@@ -831,13 +923,13 @@ class Overlay:Window{
   Active(ruler,measuring);canvas.Cursor=dropping!=null||placing||measuring?Cursors.Cross:Cursors.Hand;
   all.Content=Enumerable.Range(0,keys.Length).Any(Enabled)?"全部隐藏":"全部显示";
   for(int i=0;i<rows.Length;i++){
-   bool on=i==11?o.follow:i==12?o.color:Enabled(i);
+   bool on=i==12?o.follow:i==13?o.color:Enabled(i);
    var row=new DockPanel();
    var track=new Border{CornerRadius=new CornerRadius(10),Width=32,Height=17,Background=on?Brushes.Cyan:Brushes.DimGray,Child=new System.Windows.Shapes.Ellipse{Fill=on?Brushes.Black:Brushes.LightGray,Width=13,Height=13,Margin=new Thickness(2),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
    DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);
-   if(i<keys.Length){var count=Txt(m.points.Count(x=>x.k==keys[i])+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
-   var icon=Txt(i<keys.Length?symbols[i]:"",17,on?(i>=8?RiskColor(i):Brushes.Cyan):Brushes.Gray);icon.Width=i<keys.Length?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
-   row.Children.Add(Txt(i<keys.Length?labels[i]:i==11?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
+   if(i<keys.Length){var count=Txt(m.points.Count(x=>x.k==keys[i]&&(i!=11||x.stairFloor==floor))+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
+   var icon=Txt(i<keys.Length?symbols[i]:"",17,on?(i>=8?RiskColor(i):Brushes.Cyan):Brushes.Gray);icon.Width=i<keys.Length?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==11)row.Children.Add(new System.Windows.Shapes.Path{Data=StepPath(),Stretch=Stretch.Uniform,Width=15,Height=13,Margin=new Thickness(0,0,14,0),Stroke=icon.Foreground,StrokeThickness=1.6});else if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
+   row.Children.Add(Txt(i<keys.Length?labels[i]:i==12?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
    rows[i].Content=row;
   }
  }
@@ -855,7 +947,7 @@ class Overlay:Window{
   var s=query.Text.Trim();var list=new ContextMenu{Background=B("#171717"),PlacementTarget=query,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,MaxHeight=350};
   foreach(var p in m.points.Where(x=>!string.IsNullOrEmpty(x.t)&&x.t.IndexOf(s,StringComparison.OrdinalIgnoreCase)>=0)){
    int i=Array.IndexOf(keys,p.k);
-   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainTip=p.area==null?null:p;mainAreaPin=mainCenter;mainZoom=3;floor=i>=8?1:GetFloor(p);Build();});
+   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainTip=p.area==null?null:p;mainAreaPin=mainCenter;mainZoom=3;floor=i==11?p.stairFloor:i>=8?1:GetFloor(p);if(i==11)o.auto=false;Build();});
   }
   if(list.Items.Count==0)Item(list,"未找到匹配地点",null);
   list.IsOpen=true;
@@ -907,8 +999,8 @@ class Overlay:Window{
   var heading=new DockPanel();side.Children.Add(heading);
   all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,keys.Length).Any(Enabled);for(int i=0;i<keys.Length;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地 图 图 层",16,Brushes.White));
   for(int i=0;i<rows.Length;i++){
-   if(i==11){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
-   int j=i;rows[i]=Tool(side,"",()=>{if(j==12){o.color=!o.color;Build();}else if(j==11){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
+   if(i==12){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
+   int j=i;rows[i]=Tool(side,"",()=>{if(j==13){o.color=!o.color;Build();}else if(j==12){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
    rows[i].Height=38;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
   }
   manual=Tool(side,"",()=>{dropping=null;measuring=false;marks.Clear();placing=!placing;});
@@ -1008,9 +1100,20 @@ class Overlay:Window{
  [STAThread]public static void Main(string[] args){
  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
  CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
- maps=json.Deserialize<Map[]>(Read("maps.json"));ReadRisks();
+ maps=json.Deserialize<Map[]>(Read("maps.json"));ReadRisks();IndexSteps();
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
+ foreach(var levelMap in maps){
+  var entries=levelMap.points.Where(p=>p.k=="stairs").ToArray();
+  if(entries.Any(p=>!levelMap.floors.Any(f=>f.n==p.stairFloor)))throw new Exception("invalid staircase floor");
+  Console.WriteLine("Steps "+levelMap.title+" "+entries.Length+" OK");
+ }
+ win.SelectMap(0);
+ var stairView=new DrawingVisual();using(var ctx=stairView.RenderOpen())win.Paint(ctx,1200,800,true);
+ if(!win.mainHits.Any(t=>t.spot.k=="stairs"))throw new Exception("stairs missing");
+ win.SetLayer(11,false);using(var ctx=stairView.RenderOpen())win.Paint(ctx,1200,800,true);
+ if(win.mainHits.Any(t=>t.spot.k=="stairs"))throw new Exception("stairs visible");
+ win.SetLayer(11,true);win.mainHits.Clear();
  win.TestTiles();
  int covered=0;
  foreach(var original in json.Deserialize<RiskMap[]>(Read("hazards.json"))){
@@ -1052,7 +1155,7 @@ class Overlay:Window{
  win.host.ShowInTaskbar=false;win.host.ShowActivated=false;win.host.Opacity=0;
  win.ShowInTaskbar=false;win.ShowActivated=false;win.Opacity=0;
  win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();
- if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=13)throw new Exception("chrome");
+ if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=14)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
  bmp.Render((Visual)win.host.Content);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));using(var stream=File.Create("preview.png"))enc.Save(stream);}
