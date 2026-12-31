@@ -1,3 +1,4 @@
 $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
-& "$fw\csc.exe" /nologo /win32icon:dragon.ico /target:exe /platform:x64 /codepage:65001 /out:Test.exe /resource:maps.json /resource:license.txt /reference:"$fw\WPF\PresentationFramework.dll" /reference:"$fw\WPF\PresentationCore.dll" /reference:"$fw\WPF\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Overlay.cs
+& "$fw\csc.exe" /nologo /win32icon:dragon.ico /target:exe /platform:x64 /codepage:65001 /out:Test.exe /resource:industrial.jpg /resource:maps.json /resource:license.txt /reference:"$fw\WPF\PresentationFramework.dll" /reference:"$fw\WPF\PresentationCore.dll" /reference:"$fw\WPF\WindowsBase.dll" /reference:System.Xaml.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Overlay.cs
+
 
