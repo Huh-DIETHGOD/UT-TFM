@@ -14,9 +14,9 @@ using System.Web.Script.Serialization;
 using F=System.Windows.Forms;
 using System.Reflection;
 #pragma warning disable 0649
-public class Spot {public double x,y,z; public string k,t;public int rank;}
+public class Spot {public double[][] outline;public Geometry area;public string zone;public double x,y,z; public string k,t;public int rank;}
 public class Layer {public int n; public string id;public object[][] regions;}
-public class Map {public string name,svg,title,players;public double time,north;public int rotation;public double[][] bounds;public Spot[] points;public Layer[] floors;
+public class Map {public string id;public GeometryGroup[] risks;public string name,svg,title,players;public double time,north;public int rotation;public double[][] bounds;public Spot[] points;public Layer[] floors;
  public double W{get{return rotation==180?bounds[0][0]-bounds[1][0]:bounds[1][1]-bounds[0][1];}}
  public double H{get{return rotation==180?bounds[1][1]-bounds[0][1]:bounds[0][0]-bounds[1][0];}}
  public Point XY(Spot p){
@@ -25,7 +25,7 @@ public class Map {public string name,svg,title,players;public double time,north;
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
 public class Goal {public int map,level;public string name;public bool pinned,done;public double x,y;}
-public class Options {public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -82,6 +82,62 @@ class Overlay:Window{
    }
   }
  }
+
+ public class RiskMap {public string id;public Spot[] points;}
+ static void ReadRisks(){
+  foreach(var data in json.Deserialize<RiskMap[]>(Read("hazards.json"))){
+   var map=maps.First(t=>t.id==data.id);
+   map.risks=new[]{new GeometryGroup{FillRule=FillRule.Nonzero},new GeometryGroup{FillRule=FillRule.Nonzero}};
+   foreach(var point in data.points){
+    if(point.outline==null)continue;
+    var shape=new StreamGeometry{FillRule=FillRule.Nonzero};
+    using(var path=shape.Open()){
+     for(int n=0;n<point.outline.Length;n++){
+      var v=point.outline[n];var xy=map.XY(new Spot{x=v[0],z=v[1]});
+      if(n==0)path.BeginFigure(xy,true,true);else path.LineTo(xy,true,false);
+     }
+    }
+    shape.Freeze();point.area=shape;map.risks[point.k=="mine"?0:1].Children.Add(shape);
+   }
+   foreach(var group in map.risks)group.Freeze();
+   map.points=map.points.Concat(data.points).ToArray();
+  }
+ }
+ static readonly Brush mineInk=new SolidColorBrush(Color.FromArgb(84,255,29,40));
+ static readonly Brush boundaryInk=new SolidColorBrush(Color.FromArgb(61,255,144,12));
+ static Brush RiskColor(int index){return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
+ void DrawRiskAreas(DrawingContext dc,double ratio){
+  if(floor!=1||ratio<=0)return;
+  dc.PushClip(new RectangleGeometry(new Rect(0,0,m.W,m.H)));
+  for(int index=8;index<=9;index++){
+   if(!Enabled(index))continue;
+   double pulse=Math.Max(0,until[index]-clock.ElapsedMilliseconds);
+   var edge=new Pen(RiskColor(index),(1.35+(pulse>0?1.2*(1-Math.Cos(pulse*Math.PI/250)):0))/ratio);
+   if(index==9)edge.DashStyle=DashStyles.Dash;
+   dc.DrawGeometry(index==8?mineInk:boundaryInk,edge,m.risks[index-8]);
+  }
+  dc.Pop();
+ }
+ static void RiskSymbol(DrawingContext dc,int i,Point q){
+  var ink=RiskColor(i);var pen=new Pen(ink,1.8);
+  dc.PushTransform(new TranslateTransform(q.X,q.Y));
+  if(i==8){
+   dc.DrawGeometry(Brushes.Black,pen,Geometry.Parse("M0 -10 L10 8 -10 8 Z"));
+   dc.DrawLine(pen,new Point(0,-4),new Point(0,2));dc.DrawEllipse(ink,null,new Point(0,5),1,1);
+  }else{
+   dc.DrawEllipse(Brushes.Black,pen,new Point(),9,9);
+   for(int n=0;n<4;n++){
+    dc.DrawLine(pen,new Point(0,-12),new Point(0,-5));
+    dc.PushTransform(new RotateTransform(90));
+   }
+   for(int n=0;n<4;n++)dc.Pop();
+   if(i==10)dc.DrawEllipse(ink,null,new Point(),2.4,2.4);
+  }
+  dc.Pop();
+ }
+
+ Matrix mainViewMatrix,miniViewMatrix;
+ Point mainAreaPin,miniAreaPin;
  void DrawGoals(DrawingContext d,Matrix view,bool main){
   foreach(var g in LocalGoals().Where(t=>t.pinned&&!t.done&&t.level==floor)){
    var p=new Point(g.x,g.y);var q=view.Transform(p);
@@ -164,14 +220,16 @@ class Overlay:Window{
  Point center=main?mainCenter:this.center;if(main)mainScale=scale;else this.scale=scale;
  var view=new Matrix(scale,0,0,scale,mid.X-center.X*scale,mid.Y-center.Y*scale);
  view.RotateAt(rotation,mid.X,mid.Y);
- d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);if(o.satellite)DrawSatellite(d,view,w,h,scale,main);d.Pop();
+ d.PushTransform(new MatrixTransform(view));d.DrawDrawing(scene);if(o.satellite)DrawSatellite(d,view,w,h,scale,main);DrawRiskAreas(d,scale);d.Pop();
+ if(main)mainViewMatrix=view;else miniViewMatrix=view;
  var hits=main?mainHits:miniHits;hits.Clear();
  var taken=new List<Rect>();
  foreach(var p in m.points){
+ if(p.area!=null||(p.k=="marksman"&&floor!=1))continue;
  var uv=m.XY(p);Point q=view.Transform(uv);
  if(q.Y< -32||q.Y>h+32||q.X< -128||q.X>w+128)continue;
- int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1)){
-  if(main)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
+ int k=Array.IndexOf(keys,p.k);if(k>0&&Enabled(k)&&(main||k==1||k==10)){
+  if(main||k==10)Mark(d,q,k,p==focus);else d.DrawEllipse(Brushes.Cyan,new Pen(Brushes.Black,1.5),q,4,4);
   hits.Add(new Hit(p,new Rect(q.X-12,q.Y-12,24,24),q));
  }
  if(o.names&&p.k=="label"&&(main||p.rank<16)){
@@ -234,7 +292,7 @@ class Overlay:Window{
  if(f==null||last==f.Name)return;last=f.Name;
  if(!Locate(f.Name))tray.ShowBalloonTip(2500,"UT-TFM","无法定位，请确认地图及截图文件名。",F.ToolTipIcon.Info);
  }catch(IOException){folder="";}catch(UnauthorizedAccessException){folder="";}finally{if(folder=="")RefreshMaps();}}
- void SelectMap(int i){mainTip=miniTip=null;Array.Clear(until,0,8);pulses.Stop();dropping=null;focus=null;placing=measuring=false;marks.Clear();o.map=i;m=maps[i];mainZoom=1;mainCenter=center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
+ void SelectMap(int i){mainTip=miniTip=null;Array.Clear(until,0,until.Length);pulses.Stop();dropping=null;focus=null;placing=measuring=false;marks.Clear();o.map=i;m=maps[i];mainZoom=1;mainCenter=center=new Point(m.W/2,m.H/2);floor=1;located=false;Build();}
 
  static int Limit(int n,int low,int high){return Math.Min(high,Math.Max(low,n));}
  void SetSize(int w,int h){
@@ -628,10 +686,10 @@ class Overlay:Window{
   }
  }
 
- static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power"};
- static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关"};
- static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ"};
- bool Enabled(int i){return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
+ static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman"};
+ static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV"};
+ static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","⊕"};
+ bool Enabled(int i){if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
 
  sealed class Hit {
   public Spot spot;public Rect box;public Point at;
@@ -640,7 +698,7 @@ class Overlay:Window{
  readonly List<Hit> mainHits=new List<Hit>(),miniHits=new List<Hit>();
  Spot mainTip,miniTip;
  readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
- readonly long[] until=new long[8];
+ readonly long[] until=new long[11];
  readonly DispatcherTimer pulses=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
  void RedrawPins(){InvalidateVisual();if(canvas!=null)canvas.InvalidateVisual();}
  void TickPins(){
@@ -649,6 +707,12 @@ class Overlay:Window{
  }
  void ChoosePin(bool main,Point pt){
   var near=(main?mainHits:miniHits).Where(h=>h.box.Contains(pt)).OrderBy(h=>(h.at-pt).LengthSquared).Select(h=>h.spot).ToList();
+  var inverse=main?mainViewMatrix:miniViewMatrix;
+  if(floor==1&&inverse.HasInverse){
+   inverse.Invert();var mapPoint=inverse.Transform(pt);
+   if(main)mainAreaPin=mapPoint;else miniAreaPin=mapPoint;
+   foreach(var p in m.points)if(p.area!=null&&Enabled(Array.IndexOf(keys,p.k))&&p.area.Bounds.Contains(mapPoint)&&p.area.FillContains(mapPoint))near.Add(p);
+  }
   Spot old=main?mainTip:miniTip;
   Spot chosen=near.Count==0?null:near[(near.IndexOf(old)+1)%near.Count];
   if(main)mainTip=chosen;else miniTip=chosen;
@@ -671,14 +735,15 @@ class Overlay:Window{
   }
   if(selected==null||w<80||h<80)return;
   var target=hits.FirstOrDefault(v=>v.spot==selected);
-  if(target==null)return;
-  var q=target.at;if(q.X<0||q.Y<0||q.X>w||q.Y>h)return;
+  if(target==null&&(selected.area==null||floor!=1))return;
+  bool isMain=hits==mainHits;
+  var q=target!=null?target.at:(isMain?mainViewMatrix:miniViewMatrix).Transform(isMain?mainAreaPin:miniAreaPin);if(q.X<0||q.Y<0||q.X>w||q.Y>h)return;
   var limit=Math.Min(280,round?w*.72:w-16);
   var name=new FormattedText(PinTitle(selected),CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),14,Brushes.White,1);
   name.MaxTextWidth=limit-20;name.MaxLineCount=2;name.Trimming=TextTrimming.CharacterEllipsis;
-  var kind=labels[Array.IndexOf(keys,selected.k)];
-  if(located&&w>240)kind+="   ·   "+(m.XY(selected)-player).Length.ToString("0")+" m";
-  var info=new FormattedText(kind,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),12,Brushes.Cyan,1);
+  int category=Array.IndexOf(keys,selected.k);var kind=labels[category];
+  if(located&&w>240&&selected.area==null)kind+="   ·   "+(m.XY(selected)-player).Length.ToString("0")+" m";
+  var info=new FormattedText(kind,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),12,category>=8?RiskColor(category):Brushes.Cyan,1);
   info.MaxTextWidth=limit-20;
   double width=Math.Min(limit,Math.Max(name.Width,info.Width)+20),height=name.Height+info.Height+18;
   double x=Math.Max(6,Math.Min(w-width-6,q.X-width/2)),y=q.Y>height+24?q.Y-height-18:q.Y+18;
@@ -695,8 +760,9 @@ class Overlay:Window{
  void SetLayer(int i,bool on){
   if(on&&!Enabled(i)){until[i]=clock.ElapsedMilliseconds+1500;pulses.Start();}
   if(!on){until[i]=0;if(mainTip!=null&&mainTip.k==keys[i])mainTip=null;if(miniTip!=null&&miniTip.k==keys[i])miniTip=null;}
+ if(i>=8){if(on)o.riskLayers|=1<<(i-8);else o.riskLayers&=~(1<<(i-8));return;}
  if(i==0)o.names=on;else if(i==1)o.exits=on;else if(on)o.bits|=1<<i;else o.bits&=~(1<<i);}
- Button[] rows=new Button[10];
+ Button[] rows=new Button[13];
  Button card,all,manual,maxBtn;
  TextBlock hint,dial,coords;
  StackPanel floors;
@@ -710,7 +776,7 @@ class Overlay:Window{
  readonly Dictionary<Spot,FormattedText> captions=new Dictionary<Spot,FormattedText>();
  static readonly Brush labelShade=new SolidColorBrush(Color.FromArgb(170,16,16,16));
  void Mark(DrawingContext dc,Point q,int i,bool selected){
-  int key=selected?100:i;DrawingGroup shape;
+  int key=i==10?10:selected?100:i;DrawingGroup shape;
   if(!icons.TryGetValue(key,out shape)){
    shape=new DrawingGroup();
    using(var draw=shape.Open())DrawSymbol(draw,new Point(),i,selected);
@@ -719,6 +785,7 @@ class Overlay:Window{
   dc.PushTransform(new TranslateTransform(q.X,q.Y));dc.DrawDrawing(shape);dc.Pop();
  }
  void DrawSymbol(DrawingContext dc,Point q,int i,bool selected){
+  if(i==10){RiskSymbol(dc,i,q);return;}
   var ink=selected||i==1?Brushes.Cyan:Brushes.LightGray;
   if(i==4&&!selected){
    dc.PushTransform(new TranslateTransform(q.X,q.Y));
@@ -757,15 +824,15 @@ class Overlay:Window{
   hint.Text=located?"已定位至 "+m.name+"  ·  "+(floor<0?"B1":floor+"F"):folder==""?"连接截图目录后，在游戏内截图即可更新位置。":"等待游戏内截图…";
   manual.Content=placing?"点击地图定位 · Esc 取消":"⊕   手动定位";
   Active(ruler,measuring);canvas.Cursor=dropping!=null||placing||measuring?Cursors.Cross:Cursors.Hand;
-  all.Content=Enumerable.Range(0,8).Any(Enabled)?"全部隐藏":"全部显示";
-  for(int i=0;i<10;i++){
-   bool on=i==8?o.follow:i==9?o.color:Enabled(i);
+  all.Content=Enumerable.Range(0,keys.Length).Any(Enabled)?"全部隐藏":"全部显示";
+  for(int i=0;i<rows.Length;i++){
+   bool on=i==11?o.follow:i==12?o.color:Enabled(i);
    var row=new DockPanel();
    var track=new Border{CornerRadius=new CornerRadius(10),Width=32,Height=17,Background=on?Brushes.Cyan:Brushes.DimGray,Child=new System.Windows.Shapes.Ellipse{Fill=on?Brushes.Black:Brushes.LightGray,Width=13,Height=13,Margin=new Thickness(2),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
    DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);
-   if(i<8){var count=Txt(m.points.Count(x=>x.k==keys[i])+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
-   var icon=Txt(i<8?symbols[i]:"",17,on?Brushes.Cyan:Brushes.Gray);icon.Width=i<8?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
-   row.Children.Add(Txt(i<8?labels[i]:i==8?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
+   if(i<keys.Length){var count=Txt(m.points.Count(x=>x.k==keys[i])+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
+   var icon=Txt(i<keys.Length?symbols[i]:"",17,on?(i>=8?RiskColor(i):Brushes.Cyan):Brushes.Gray);icon.Width=i<keys.Length?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
+   row.Children.Add(Txt(i<keys.Length?labels[i]:i==11?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
    rows[i].Content=row;
   }
  }
@@ -783,7 +850,7 @@ class Overlay:Window{
   var s=query.Text.Trim();var list=new ContextMenu{Background=B("#171717"),PlacementTarget=query,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,MaxHeight=350};
   foreach(var p in m.points.Where(x=>!string.IsNullOrEmpty(x.t)&&x.t.IndexOf(s,StringComparison.OrdinalIgnoreCase)>=0)){
    int i=Array.IndexOf(keys,p.k);
-   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainZoom=3;floor=GetFloor(p);Build();});
+   Item(list,labels[i]+"   "+p.t,()=>{focus=p;SetLayer(i,true);mainCenter=m.XY(p);mainZoom=3;floor=i>=8?1:GetFloor(p);Build();});
   }
   if(list.Items.Count==0)Item(list,"未找到匹配地点",null);
   list.IsOpen=true;
@@ -833,10 +900,10 @@ class Overlay:Window{
   query.TextChanged+=(s,e)=>{placeholder.Visibility=query.Text==""?Visibility.Visible:Visibility.Hidden;focus=null;canvas.InvalidateVisual();};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find();};
   var heading=new DockPanel();side.Children.Add(heading);
-  all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,8).Any(Enabled);for(int i=0;i<8;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地 图 图 层",16,Brushes.White));
-  for(int i=0;i<10;i++){
-   if(i==8){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
-   int j=i;rows[i]=Tool(side,"",()=>{if(j==9){o.color=!o.color;Build();}else if(j==8){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
+  all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,keys.Length).Any(Enabled);for(int i=0;i<keys.Length;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地 图 图 层",16,Brushes.White));
+  for(int i=0;i<rows.Length;i++){
+   if(i==11){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
+   int j=i;rows[i]=Tool(side,"",()=>{if(j==12){o.color=!o.color;Build();}else if(j==11){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
    rows[i].Height=38;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
   }
   manual=Tool(side,"",()=>{dropping=null;measuring=false;marks.Clear();placing=!placing;});
@@ -936,10 +1003,17 @@ class Overlay:Window{
  [STAThread]public static void Main(string[] args){
  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
  CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
- maps=json.Deserialize<Map[]>(Read("maps.json"));
+ maps=json.Deserialize<Map[]>(Read("maps.json"));ReadRisks();
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
  win.TestTiles();
+ win.SelectMap(0);var mine=win.m.points.First(p=>p.k=="mine");
+ if(!mine.area.FillContains(win.m.XY(mine)))throw new Exception("mine outline");
+ win.mainViewMatrix=Matrix.Identity;win.ChoosePin(true,win.m.XY(mine));
+ if(win.mainTip==null||win.mainTip.area==null)throw new Exception("zone click");
+ win.SetLayer(8,false);if(win.Enabled(8)||win.mainTip!=null)throw new Exception("zone visibility");
+ win.SetLayer(8,true);win.SelectMap(0);
+ foreach(var k in new[]{"mine","boundary","marksman"})Console.WriteLine("Risk "+k+" "+maps.Sum(mm=>mm.points.Count(pp=>pp.k==k))+" OK");
  if(args.Contains("--satellite")){
   foreach(var map in maps){
    win.SelectMap(Array.IndexOf(maps,map));var src=win.CurrentSource();if(src==null)continue;
@@ -958,7 +1032,7 @@ class Overlay:Window{
  win.host.ShowInTaskbar=false;win.host.ShowActivated=false;win.host.Opacity=0;
  win.ShowInTaskbar=false;win.ShowActivated=false;win.Opacity=0;
  win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();
- if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=10)throw new Exception("chrome");
+ if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=13)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
  bmp.Render((Visual)win.host.Content);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));using(var stream=File.Create("preview.png"))enc.Save(stream);}
