@@ -13,8 +13,9 @@ jobs:
       - name: Collect public map data
         run: |
           curl --retry 2 --fail --max-time 60 -sS https://json.tarkov.dev/regular/maps > /tmp/data.json
-          jq -c '.maps | to_entries[0].value | [.normalizedName,.hazards[0],.spawns[0]]' /tmp/data.json | head -c 800
-          jq -ce '[.maps[] | {id:.normalizedName,hazards, snipers:[.spawns[]?|select(.categories|index("sniper"))|.position]}]' /tmp/data.json > native/hazards.json
+          curl --retry 2 --fail --max-time 60 -sS https://json.tarkov.dev/regular/maps_en > /tmp/en.json
+          jq -c '.data.maps | to_entries[0].value | [.normalizedName,.hazards[0],.spawns[0]]' /tmp/data.json | head -c 800
+          jq -ce --slurpfile lang /tmp/en.json '[.data.maps[] | {id:.normalizedName,hazards:[.hazards[]?|.name=($lang[0].data[.name]//.name)], snipers:[.spawns[]?|select(.categories|index("sniper"))|.position]}]' /tmp/data.json > native/hazards.json
           jq -c '.[] | [.id,(.hazards|group_by(.name)|map([.[0].name,length])),(.snipers|length)]' native/hazards.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
