@@ -800,6 +800,7 @@ class Overlay:Window{
  CreateHost();
  }
  [STAThread]public static void Main(string[] args){
+ System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
  CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
  maps=json.Deserialize<Map[]>(Read("maps.json"));
  if(args.Length>0&&args[0]=="--test"){
@@ -807,8 +808,8 @@ class Overlay:Window{
  if(args.Contains("--satellite")){
   foreach(var map in maps){
    win.SelectMap(Array.IndexOf(maps,map));var src=win.CurrentSource();if(src==null)continue;
-   var origin=src.Origin(map);double step=src.size/(src.factor*8);
-   int x=(int)Math.Floor((map.W*.5-origin.X)/step),y=(int)Math.Floor((map.H*.5-origin.Y)/step);
+   var tileStart=src.Origin(map);double step=src.size/(src.factor*8);
+   int x=(int)Math.Floor((map.W*.5-tileStart.X)/step),y=(int)Math.Floor((map.H*.5-tileStart.Y)/step);
    var uri=src.root+"3/"+x+"/"+y+".png";
    try{var img=DownloadTile(uri);Console.WriteLine("Satellite "+map.title+" "+img.Width+" OK");}
    catch(Exception ex){Console.WriteLine("Satellite "+map.title+" "+ex.Message);}
