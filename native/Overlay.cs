@@ -25,7 +25,16 @@ public class Map {public string id;public GeometryGroup[] risks;public string na
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
 public class Goal {public string questId;public int map,level;public string name;public bool pinned,done;public double x,y;}
-public class Options {public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Appearance {
+ public int width=280,row=37,font=14,place=13,badge=12,spacing=55,fade=65,tint;
+ public bool counts=true,compass=true,texture=true,mini=true,onlyFloor,hideDone,shortCard;
+ public void Normalize(){
+  width=Math.Max(260,Math.Min(380,width));row=Math.Max(30,Math.Min(50,row));font=Math.Max(12,Math.Min(17,font));
+  place=Math.Max(10,Math.Min(21,place));badge=Math.Max(10,Math.Min(18,badge));spacing=Math.Max(0,Math.Min(130,spacing));
+  fade=Math.Max(15,Math.Min(100,fade));tint=Math.Max(0,Math.Min(3,tint));
+ }
+}
+public class Options {public Appearance look=new Appearance();public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -467,30 +476,33 @@ class Overlay:Window{
   return locations;
  }
  void DrawTasks(DrawingContext d,Matrix view,double w,double h,bool main){
-  var groups=main?mainTasks:miniTasks;groups.Clear();if(!o.showTasks)return;
+  var groups=main?mainTasks:miniTasks;groups.Clear();var a=o.look;if(!o.showTasks||(!main&&!a.mini))return;
+  var ink=inks[a.tint];
   foreach(var loc in TaskLocations().OrderByDescending(t=>t.level==floor)){
+   if(a.onlyFloor&&loc.level!=floor)continue;
+   if(a.hideDone&&o.goals.Any(t=>t.questId==loc.quest.id&&t.done)&&!o.goals.Any(t=>t.questId==loc.quest.id&&!t.done))continue;
    var at=view.Transform(loc.uv);if(at.X<0||at.X>w||at.Y<0||at.Y>h)continue;
-   var group=groups.FirstOrDefault(g=>Math.Abs(g.at.X-at.X)<54&&Math.Abs(g.at.Y-at.Y)<23);
+   var group=groups.FirstOrDefault(g=>Math.Abs(g.at.X-at.X)<=a.spacing&&Math.Abs(g.at.Y-at.Y)<a.badge+11);
    if(group==null){group=new TaskGroup{at=at};groups.Add(group);}
    group.entries.Add(loc);
   }
   double pulse=Math.Max(0,until[12]-clock.ElapsedMilliseconds);
-  var edge=new Pen(Brushes.Plum,1+(pulse>0?1-Math.Cos(pulse*Math.PI/250):0));
+  var edge=new Pen(ink,1+(pulse>0?1-Math.Cos(pulse*Math.PI/250):0));
   var bg=B("#ec201825");
   foreach(var group in groups){
    var at=group.at;int level=group.entries[0].level;
    int count=group.entries.Select(t=>t.quest.id).Distinct().Count();
    string label=FloorTag(level)+(group.entries.Any(t=>t.level!=level)?"↕":"")+(count>1?" ×"+count:"");
    FormattedText msg;
-   if(!badges.TryGetValue(label,out msg))badges[label]=msg=new FormattedText(label,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI Semibold"),12,Brushes.White,1);
+   if(!badges.TryGetValue(label,out msg))badges[label]=msg=new FormattedText(label,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI Semibold"),a.badge,Brushes.White,1);
    double width=msg.Width+10;
-   var box=new Rect(Math.Max(0,Math.Min(w-width,at.X-width/2)),at.Y<29?at.Y+7:at.Y-27,width,19);
+   double bh=msg.Height+4;var box=new Rect(Math.Max(0,Math.Min(w-width,at.X-width/2)),at.Y<bh+9?at.Y+7:at.Y-bh-8,width,bh);
    group.box=box;
-   d.PushOpacity(level==floor||pulse>0?1:.68);
+   d.PushOpacity(level==floor||pulse>0?1:a.fade/100.0);
    d.DrawLine(edge,at,new Point(at.X,box.Y+9));
-   d.DrawEllipse(Brushes.Plum,new Pen(Brushes.Black,1),at,4,4);
+   d.DrawEllipse(ink,new Pen(Brushes.Black,1),at,4,4);
    d.DrawRoundedRectangle(bg,edge,box,4,4);
-   d.DrawText(msg,new Point(box.X+5,box.Y+(19-msg.Height)/2));d.Pop();
+   d.DrawText(msg,new Point(box.X+5,box.Y+2));d.Pop();
   }
  }
  void DrawGoals(DrawingContext d,Matrix view,bool main){
@@ -588,8 +600,8 @@ class Overlay:Window{
   hits.Add(new Hit(p,new Rect(q.X-12,q.Y-12,24,24),q));
  }
  if(o.names&&p.k=="label"&&(main||p.rank<16)){
- FormattedText label;if(!captions.TryGetValue(p,out label))captions[p]=label=new FormattedText(p.t,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),13,Brushes.White,1.0);
- var r=new Rect(q.X-label.Width/2-3,q.Y-10,label.Width+6,20);
+ FormattedText label;if(!captions.TryGetValue(p,out label))captions[p]=label=new FormattedText(p.t,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),o.look.place,Brushes.White,1.0);
+ var r=new Rect(q.X-label.Width/2-3,q.Y-label.Height/2-1,label.Width+6,label.Height+2);
  if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);hits.Add(new Hit(p,r,q));
  d.DrawRoundedRectangle(labelShade,null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
  DrawSteps(d,view,w,h,main,hits);
@@ -736,6 +748,41 @@ class Overlay:Window{
  TextBox SizeField(Panel parent,int n){
   var t=new TextBox{Text=n.ToString(),Foreground=Brushes.White,Background=B("#0d0d0d"),BorderBrush=B("#383838"),CaretBrush=Brushes.Cyan,FontSize=15,MaxLength=4,Height=34,Margin=new Thickness(2),TextAlignment=TextAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};parent.Children.Add(t);return t;
  }
+ ScrollViewer rail;Grid backdrop;Brush pattern;
+ static readonly Brush[] inks={Brushes.Plum,Brushes.Cyan,Brushes.Gold,Brushes.LightGreen};
+ void StyleMap(){
+  badges.Clear();captions.Clear();RefreshMaps();
+ }
+ void Preset(int index){
+  o.look=index==1?new Appearance{width=260,row=30,font=12,place=11,badge=11,shortCard=true,spacing=70,texture=false}:
+   index==2?new Appearance{width=340,row=46,font=17,place=18,badge=16,spacing=85}:new Appearance();
+  StyleMap();
+ }
+ void AppearancePage(Panel body){
+  var a=o.look;
+  Caption(body,"布局预设    /    标准可恢复本页默认值");
+  var presets=Line(body,3);
+  ControlButton(presets,"标准",()=>Preset(0));ControlButton(presets,"紧凑",()=>Preset(1));ControlButton(presets,"大字",()=>Preset(2));
+  Caption(body,"侧栏    /    布局与信息");
+  Slide(body,"侧栏宽度",260,380,a.width,5," px",v=>rail.Width=a.width=(int)v);
+  Slide(body,"图层行高",30,50,a.row,1," px",v=>{a.row=(int)v;foreach(var b in rows)b.Height=a.row;});
+  Slide(body,"图层字号",12,17,a.font,1," px",v=>{a.font=(int)v;RefreshMaps();});
+  Switch(body,"显示图层数量",a.counts,()=>a.counts=!a.counts);
+  Switch(body,"精简地图卡片",a.shortCard,()=>a.shortCard=!a.shortCard);
+  Caption(body,"主地图    /    导航与背景");
+  Switch(body,"指南针",a.compass,()=>a.compass=!a.compass);
+  Switch(body,"等高线背景",a.texture,()=>a.texture=!a.texture);
+  Slide(body,"地名字号",10,21,a.place,1," px",v=>{a.place=(int)v;captions.Clear();canvas.InvalidateVisual();});
+  Caption(body,"任务地点    /    主地图与浮窗");
+  var colors=Line(body,4);string[] names={"浅紫","青色","琥珀","薄荷"};
+  for(int i=0;i<4;i++){int j=i;var b=ControlButton(colors,"◆ "+names[i],()=>a.tint=j,a.tint==i);if(a.tint!=i)b.Foreground=inks[i];else b.Background=inks[i];}
+  Slide(body,"标记字号",10,18,a.badge,1," px",v=>{a.badge=(int)v;badges.Clear();canvas.InvalidateVisual();});
+  Slide(body,"聚合距离",0,130,a.spacing,5," px",v=>{a.spacing=(int)v;canvas.InvalidateVisual();});
+  Switch(body,"仅显示当前楼层",a.onlyFloor,()=>a.onlyFloor=!a.onlyFloor);
+  if(!a.onlyFloor)Slide(body,"其他楼层",15,100,a.fade,5,"%",v=>{a.fade=(int)v;canvas.InvalidateVisual();});
+  Switch(body,"隐藏已完成任务",a.hideDone,()=>a.hideDone=!a.hideDone);
+  Switch(body,"浮窗显示任务地点",a.mini,()=>a.mini=!a.mini);
+ }
  void PanelBody(){
   var body=new StackPanel{Margin=new Thickness(14,12,14,14)};
   var shell=new Border{Width=352,Background=B("#161616"),BorderBrush=B("#424242"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),Child=new ScrollViewer{Content=body,MaxHeight=Math.Min(660,SystemParameters.WorkArea.Height-45),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
@@ -744,8 +791,8 @@ class Overlay:Window{
   var close=ControlButton(head,"✕",Dismiss);close.Width=32;DockPanel.SetDock(close,Dock.Right);
   var logo=Txt("UT-TFM",17,Brushes.Cyan);logo.FontWeight=FontWeights.Bold;head.Children.Add(logo);
   head.Children.Add(Txt("    /    "+m.name+"   ·   "+(folder==""?"未连接":"监听中"),12,Brushes.Silver));
-  var tabs=Line(body,4);ControlButton(tabs,"浮窗",()=>page=0,page==0);ControlButton(tabs,"地图",()=>page=1,page==1);ControlButton(tabs,"任务",()=>page=3,page==3);ControlButton(tabs,"应用",()=>page=2,page==2);
-  if(page==0){
+  var tabs=Line(body,5);ControlButton(tabs,"外观",()=>page=4,page==4);ControlButton(tabs,"浮窗",()=>page=0,page==0);ControlButton(tabs,"地图",()=>page=1,page==1);ControlButton(tabs,"任务",()=>page=3,page==3);ControlButton(tabs,"应用",()=>page=2,page==2);
+  if(page==4){AppearancePage(body);}else if(page==0){
    Switch(body,"鼠标穿透  ·  主窗口按 F8 切换",pass,()=>PassClicks(!pass));
    Caption(body,"窗口形状");
    var shapes=Line(body,2);
@@ -800,7 +847,9 @@ class Overlay:Window{
    ControlButton(body,"操作说明与地图许可",()=>{Dismiss();Help();});
    ControlButton(body,"退出程序",()=>{Dismiss();host.Close();}).Foreground=Brushes.LightSalmon;
   }
-  panel.Child=shell;
+  var oldShell=panel.Child as Border;
+  if(page==4&&oldShell!=null&&Object.Equals(oldShell.Tag,4))((ScrollViewer)shell.Child).ScrollToVerticalOffset(((ScrollViewer)oldShell.Child).VerticalOffset);
+  shell.Tag=page;panel.Child=shell;
  }
 
  // Tile calibration from the-hideout/tarkov-dev src/data/maps.json.
@@ -1064,7 +1113,7 @@ class Overlay:Window{
   RedrawPins();
  }
  void ChoosePin(bool main,Point pt){
-  if(o.showTasks){
+  if(o.showTasks&&(main||o.look.mini)){
    var group=(main?mainTasks:miniTasks).LastOrDefault(g=>g.box.Contains(pt)||(g.at-pt).LengthSquared<=25);
    if(group!=null){OpenCatalogFor(group.entries);return;}
   }
@@ -1263,10 +1312,13 @@ class Overlay:Window{
   connectButton.Content=folder==""?"▱  连接截图目录":"断开连接";
   status.Text=folder==""?"●  未连接":located?"●  已定位":"●  等待截图";
   status.Foreground=folder==""?Brushes.Silver:Brushes.Cyan;
+  rail.Width=o.look.width;backdrop.Background=o.look.texture?pattern:B("#151515");
+  dial.Visibility=o.look.compass?Visibility.Visible:Visibility.Collapsed;
+  card.Height=o.look.shortCard?54:112;
   var info=new StackPanel();
   var title=Txt(m.name+"   ﹀",23,Brushes.White);title.FontWeight=FontWeights.Bold;info.Children.Add(title);
-  info.Children.Add(Txt(m.title.ToUpperInvariant(),12,Brushes.Cyan));
-  info.Children.Add(Txt("\n◷  "+m.time+" 分钟      ♙  "+m.players+" 人",12,Brushes.White));
+  if(!o.look.shortCard)info.Children.Add(Txt(m.title.ToUpperInvariant(),12,Brushes.Cyan));
+  if(!o.look.shortCard)info.Children.Add(Txt("\n◷  "+m.time+" 分钟      ♙  "+m.players+" 人",12,Brushes.White));
   card.Content=info;
   floors.Children.Clear();
   foreach(var f in m.floors){
@@ -1283,10 +1335,11 @@ class Overlay:Window{
    var row=new DockPanel();
    var track=new Border{CornerRadius=new CornerRadius(10),Width=32,Height=17,Background=on?Brushes.Cyan:Brushes.DimGray,Child=new System.Windows.Shapes.Ellipse{Fill=on?Brushes.Black:Brushes.LightGray,Width=13,Height=13,Margin=new Thickness(2),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
    DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);
-   if(i<keys.Length){var count=Txt((i==12?TaskLocations().Count:m.points.Count(x=>x.k==keys[i]&&(i!=11||x.stairFloor==floor)))+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
+   if(o.look.counts&&i<keys.Length){var count=Txt((i==12?TaskLocations().Count:m.points.Count(x=>x.k==keys[i]&&(i!=11||x.stairFloor==floor)))+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
    var icon=Txt(i<keys.Length?symbols[i]:"",17,on?(i>=8?RiskColor(i):Brushes.Cyan):Brushes.Gray);icon.Width=i<keys.Length?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==11)row.Children.Add(new System.Windows.Shapes.Path{Data=StepPath(),Stretch=Stretch.Uniform,Width=15,Height=13,Margin=new Thickness(0,0,14,0),Stroke=icon.Foreground,StrokeThickness=1.6});else if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
-   row.Children.Add(Txt(i<keys.Length?labels[i]:i==13?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
-   rows[i].Content=row;
+   row.Children.Add(Txt(i<keys.Length?labels[i]:i==13?"自动跟随":"彩色地图",o.look.font,on?Brushes.White:Brushes.Silver));
+   rows[i].Height=o.look.row;rows[i].Padding=new Thickness(7,0,7,0);
+   rows[i].Background=on?B("#172323"):B("#1c1c1c");rows[i].Content=row;
   }
  }
  void Toggle(){if(IsVisible)Hide();else{Show();PassClicks(pass);ScheduleTiles();}RefreshMaps();}
@@ -1338,8 +1391,8 @@ class Overlay:Window{
   var brand=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(19,0,0,0)};top.Children.Add(brand);
   brand.Children.Add(new Image{Source=System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location).Handle,Int32Rect.Empty,System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions()),Width=39,Height=39});
   foreach(string t in new[]{"  UT - ","TFM","    │    塔 科 夫 实 时 地 图"}){var part=Txt(t,t.Length>8?14:21,t=="TFM"?Brushes.Cyan:Brushes.White);part.FontWeight=FontWeights.Bold;part.TextWrapping=TextWrapping.NoWrap;brand.Children.Add(part);}
-  var side=new StackPanel{Margin=new Thickness(14)};
-  var scroll=new ScrollViewer{Content=side,Width=258,Background=B("#181818"),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};layout.Children.Add(scroll);
+  var side=new StackPanel{Margin=new Thickness(11)};
+  var scroll=rail=new ScrollViewer{Content=side,Width=o.look.width,Background=B("#181818"),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};layout.Children.Add(scroll);
   card=Tool(side,"",()=>{var list=new ContextMenu{Background=B("#181818"),PlacementTarget=card,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};for(int i=0;i<maps.Length;i++){int j=i;Item(list,maps[j].name+"    "+maps[j].title,()=>SelectMap(j),j==o.map);}list.IsOpen=true;});
   card.Height=112;card.HorizontalContentAlignment=HorizontalAlignment.Left;
   var img=new System.Windows.Media.Imaging.BitmapImage();img.BeginInit();img.CacheOption=System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;img.StreamSource=Assembly.GetExecutingAssembly().GetManifestResourceStream("industrial.jpg");img.EndInit();
@@ -1353,19 +1406,20 @@ class Overlay:Window{
   query.TextChanged+=(s,e)=>{placeholder.Visibility=query.Text==""?Visibility.Visible:Visibility.Hidden;focus=null;canvas.InvalidateVisual();};
   query.KeyDown+=(s,e)=>{if(e.Key==Key.Enter)Find();};
   var heading=new DockPanel();side.Children.Add(heading);
-  all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,keys.Length).Any(Enabled);for(int i=0;i<keys.Length;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地 图 图 层",16,Brushes.White));
+  all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,keys.Length).Any(Enabled);for(int i=0;i<keys.Length;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地图图层",16,Brushes.White));
+  Button styleBtn=null;styleBtn=Tool(side,"外观  ·  布局与标记",()=>OpenPanel(styleBtn,4));styleBtn.Foreground=Brushes.Cyan;
   for(int i=0;i<rows.Length;i++){
    if(i==13){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
    int j=i;rows[i]=Tool(side,"",()=>{if(j==14){o.color=!o.color;Build();}else if(j==13){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
-   rows[i].Height=38;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
+   rows[i].Height=o.look.row;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
   }
   manual=Tool(side,"",()=>{dropping=null;measuring=false;marks.Clear();placing=!placing;});
-  var area=new Grid{ClipToBounds=true};layout.Children.Add(area);
+  var area=backdrop=new Grid{ClipToBounds=true};layout.Children.Add(area);
   var grid=new DrawingGroup();using(var dc=grid.Open()){
    dc.DrawRectangle(B("#191919"),new Pen(B("#282828"),1),new Rect(0,0,100,100));
    for(int i=0;i<6;i++){var path=Geometry.Parse("M0 50 Q25 27 50 50 T100 50");dc.PushTransform(new TranslateTransform(0,i*12-30));dc.DrawGeometry(null,new Pen(B("#202020"),1),path);dc.Pop();}
   }
-  area.Background=new DrawingBrush(grid){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,130,130)};
+  area.Background=pattern=new DrawingBrush(grid){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,130,130)};
   canvas=new MainView{owner=this,ClipToBounds=true};area.Children.Add(canvas);
   var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(14)};area.Children.Add(tabs);
   Tool(tabs,"◧",()=>scroll.Visibility=scroll.IsVisible?Visibility.Collapsed:Visibility.Visible).ToolTip="收起 / 展开侧栏";
@@ -1445,7 +1499,7 @@ class Overlay:Window{
  pulses.Tick+=(s,e)=>TickPins();AttachOverlayInput();if(test)return;
  try{o=json.Deserialize<Options>(File.ReadAllText(file))??new Options();}catch{}
  o.diameter=Limit(o.diameter==0?o.w:o.diameter,160,2160);
- o.opacity=Math.Max(.05,Math.Min(1,o.opacity));o.goals=o.goals??new List<Goal>();o.mode=Limit(o.mode,0,2);o.angle=Limit(o.angle,0,359);o.w=Limit(o.w,160,3840);o.h=Limit(o.h,120,2160);o.shade=Limit(o.shade,0,100);o.map=Limit(o.map,0,maps.Length-1);
+ o.look=o.look??new Appearance();o.look.Normalize();o.opacity=Math.Max(.05,Math.Min(1,o.opacity));o.goals=o.goals??new List<Goal>();o.mode=Limit(o.mode,0,2);o.angle=Limit(o.angle,0,359);o.w=Limit(o.w,160,3840);o.h=Limit(o.h,120,2160);o.shade=Limit(o.shade,0,100);o.map=Limit(o.map,0,maps.Length-1);
  Left=Math.Max(0,Math.Min(SystemParameters.WorkArea.Width-100,o.left));Top=Math.Max(0,Math.Min(SystemParameters.WorkArea.Height-100,o.top));
  Resize();SelectMap(o.map);
  tray=new F.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),Text="UT-TFM · 右键设置",Visible=true};
@@ -1565,7 +1619,13 @@ class Overlay:Window{
   if((win.Unturn(rm.Transform(v))-v).Length>.0001)throw new Exception("inverse rotation");
  }
  win.o.angle=0;
- for(int i=3;i>=0;i--){win.page=i;win.PanelBody();}
+ for(int i=4;i>=0;i--){win.page=i;win.PanelBody();}
+ win.Preset(2);if(win.rail.Width!=340||json.Deserialize<Options>(json.Serialize(win.o)).look.font!=17)throw new Exception("appearance");
+ win.Preset(1);if(win.card.Height!=54)throw new Exception("compact");
+ win.o.showTasks=true;win.o.look.mini=false;
+ using(var dc=new DrawingVisual().RenderOpen())win.DrawTasks(dc,Matrix.Identity,1200,800,false);
+ if(win.miniTasks.Count!=0)throw new Exception("mini visibility");
+ win.Preset(0);win.o.showTasks=false;Console.WriteLine("Appearance presets and persistence OK");
  var ui=(FrameworkElement)win.panel.Child;ui.Measure(new Size(360,700));ui.Arrange(new Rect(ui.DesiredSize));ui.UpdateLayout();
  if(args.Contains("--preview")){
  var shot=new System.Windows.Media.Imaging.RenderTargetBitmap(352,(int)ui.ActualHeight,96,96,PixelFormats.Pbgra32);
