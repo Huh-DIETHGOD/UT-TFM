@@ -74,32 +74,136 @@ class Overlay:Window{
   }
   return db;
  }
- static void LoadDB(){
-  catalog=ParseDB(Read("tasks.json"));
-  try{
-   if(File.Exists(dbPath)&&new FileInfo(dbPath).Length<5000000){
-    var cached=ParseDB(File.ReadAllText(dbPath));
-    if(String.CompareOrdinal(cached.updated,catalog.updated)>=0)catalog=cached;
-   }
-  }catch(Exception){}
+
+ public class Changes {public string time;public string[] added,removed,changed;}
+ public class SyncInfo {public int version,count;public string sha256,published,checkedAt;public string[] checks;public Changes[] history;}
+ public class Snapshot {public string body,hash;public SyncInfo meta;public bool paused;}
+ static Snapshot current;
+ static readonly string syncPath=dbPath+".snapshot";
+ static readonly string rollbackPath=dbPath+".previous";
+ static readonly JavaScriptSerializer syncJson=new JavaScriptSerializer{MaxJsonLength=12000000,RecursionLimit=24};
+ static string Digest(string text){
+  using(var sha=System.Security.Cryptography.SHA256.Create())
+   return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text))).Replace("-","").ToLowerInvariant();
  }
- static Catalog DownloadDB(){
-  var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://raw.githubusercontent.com/Huh-DIETHGOD/UT-TFM/main/data/tasks.json");
+ static SyncInfo Metadata(string raw){
+  var meta=syncJson.Deserialize<SyncInfo>(raw.Replace("\"checked\":","\"checkedAt\":"));
+  DateTime t;
+  if(meta==null||meta.version!=1||meta.count<300||meta.count>5000||meta.sha256==null||!Regex.IsMatch(meta.sha256,"^[a-f0-9]{64}$")||!DateTime.TryParse(meta.checkedAt,out t)||!DateTime.TryParse(meta.published,out t)||meta.history==null||meta.checks==null||meta.history.Any(v=>v==null||v.added==null||v.removed==null||v.changed==null))throw new InvalidDataException();
+  return meta;
+ }
+ static Catalog ValidateSnapshot(Snapshot snap){
+  if(snap==null||snap.body==null||snap.hash!=Digest(snap.body))throw new InvalidDataException();
+  var db=ParseDB(snap.body);
+  if(snap.meta!=null){
+   var info=Metadata(syncJson.Serialize(snap.meta));
+   if(info.count!=db.tasks.Length||info.sha256!=snap.hash)throw new InvalidDataException();
+  }
+  return db;
+ }
+ static Snapshot ReadSnapshot(string path){
+  if(!File.Exists(path)||new FileInfo(path).Length>11000000)return null;
+  try{
+   var snap=syncJson.Deserialize<Snapshot>(File.ReadAllText(path));ValidateSnapshot(snap);return snap;
+  }catch(Exception){return null;}
+ }
+ static void LoadDB(){
+  var body=Read("tasks.json");
+  var built=new Snapshot{body=body,hash=Digest(body)};
+  try{var meta=Metadata(Read("sync.json"));if(meta.sha256==built.hash)built.meta=meta;}catch(Exception){}
+  current=ReadSnapshot(syncPath)??ReadSnapshot(rollbackPath);
+  if(current==null){
+   current=built;
+   try{
+    if(File.Exists(dbPath)&&new FileInfo(dbPath).Length<4900000){
+     var raw=File.ReadAllText(dbPath);
+     if(String.CompareOrdinal(ParseDB(raw).updated,ParseDB(body).updated)>0)current=new Snapshot{body=raw,hash=Digest(raw)};
+    }
+   }catch(Exception){}
+  }
+  if(!current.paused&&String.CompareOrdinal(ParseDB(current.body).updated,ParseDB(body).updated)<0)current=built;
+  catalog=ValidateSnapshot(current);
+ }
+ static void AtomicSave(string path,Snapshot snapshot){
+  var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   File.WriteAllText(tmp,syncJson.Serialize(snapshot));
+   if(ReadSnapshot(tmp)==null)throw new InvalidDataException();
+   if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+  }finally{if(File.Exists(tmp))File.Delete(tmp);}
+ }
+ static string GetPublicFile(string name,int limit){
+  var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://raw.githubusercontent.com/Huh-DIETHGOD/UT-TFM/main/data/"+name);
   request.Timeout=12000;request.ReadWriteTimeout=12000;request.UserAgent="UT-TFM";request.AllowAutoRedirect=false;
   using(var response=request.GetResponse())
   using(var input=response.GetResponseStream())
   using(var data=new MemoryStream()){
    byte[] buf=new byte[16384];int n;
-   while((n=input.Read(buf,0,buf.Length))>0){if(data.Length+n>4900000)throw new InvalidDataException();data.Write(buf,0,n);}
-   var body=System.Text.Encoding.UTF8.GetString(data.ToArray());var db=ParseDB(body);
-   if(String.CompareOrdinal(db.updated,catalog.updated)<0)throw new InvalidDataException();
-   var temp=dbPath+Guid.NewGuid().ToString("N")+".tmp";
-   try{
-    File.WriteAllText(temp,body);
-    if(File.Exists(dbPath))File.Replace(temp,dbPath,null);else File.Move(temp,dbPath);
-   }finally{if(File.Exists(temp))File.Delete(temp);}
-   return db;
+   while((n=input.Read(buf,0,buf.Length))>0){if(data.Length+n>limit)throw new InvalidDataException();data.Write(buf,0,n);}
+   return new System.Text.UTF8Encoding(false,true).GetString(data.ToArray());
   }
+ }
+ static Snapshot FetchLatest(Snapshot old,Func<string,int,string> get){
+  var meta=Metadata(get("sync.json",1500000));
+  if(old.meta!=null&&String.CompareOrdinal(meta.checkedAt,old.meta.checkedAt)<0)throw new InvalidDataException();
+  var next=new Snapshot{hash=meta.sha256,meta=meta,body=old.hash==meta.sha256?old.body:get("tasks.json",4900000)};
+  var validated=ValidateSnapshot(next);
+  if(String.CompareOrdinal(validated.updated,ParseDB(old.body).updated)<0)throw new InvalidDataException();
+  return next;
+ }
+ string syncStatus="";
+ Action catalogChanged;
+ void CheckCatalog(bool manual){
+  if(downloading||(!manual&&current.paused))return;
+  downloading=true;syncStatus="正在检查 GitHub…";if(catalogChanged!=null)catalogChanged();
+  var old=current;
+  System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+   Snapshot next=null;Catalog ready=null;
+   try{
+    var candidate=FetchLatest(old,GetPublicFile);ready=ValidateSnapshot(candidate);
+    if(old.hash!=candidate.hash)AtomicSave(rollbackPath,old);
+    if(old.meta==null||old.meta.checkedAt!=candidate.meta.checkedAt||old.paused||old.hash!=candidate.hash)AtomicSave(syncPath,candidate);
+    next=candidate;
+   }catch(Exception){}
+   if(Dispatcher.HasShutdownStarted)return;
+   Dispatcher.BeginInvoke(new Action(()=>{
+    downloading=false;
+    if(next==null)syncStatus="检查失败 · 保留本地库";
+    else{current=next;catalog=ready;syncStatus=old.hash==next.hash?"与仓库一致":"已更新";}
+    if(catalogChanged!=null)catalogChanged();
+   }));
+  });
+ }
+ static string LocalTime(string raw){
+  DateTime t;
+  return raw!=null&&raw.Length>10&&DateTime.TryParse(raw,null,DateTimeStyles.RoundtripKind,out t)?t.ToLocalTime().ToString("yyyy-MM-dd HH:mm"):raw;
+ }
+ void History(Window parent){
+  var info=current.meta;
+  var prev=ReadSnapshot(rollbackPath);
+  var body=new StackPanel{Margin=new Thickness(18)};
+  var win=new Window{Title="任务库版本与记录",Owner=parent,WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=575,Height=485,Background=B("#141414"),Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},FontFamily=parent.FontFamily};
+  body.Children.Add(Txt("任务库   /   "+current.hash.Substring(0,10)+"    ·    "+catalog.tasks.Length+" 条",18,Brushes.Cyan));
+  Caption(body,"上游检查    "+(info==null?"未知":LocalTime(info.checkedAt))+"\n数据发布    "+(info==null?catalog.updated:LocalTime(info.published))+"\n"+(current.paused?"已暂停自动更新，点击「恢复更新」重新同步。":"启动时自动检查，个人进度保存在本机。"));
+  if(prev!=null&&!current.paused&&!downloading&&prev.hash!=current.hash){
+   Tool(body,"回退至 "+ParseDB(prev.body).updated+"  ·  "+prev.hash.Substring(0,10),()=>{
+    try{
+     var restored=ValidateSnapshot(prev);prev.paused=true;AtomicSave(syncPath,prev);current=prev;catalog=restored;syncStatus="已回退";win.Close();if(catalogChanged!=null)catalogChanged();
+    }catch(Exception){MessageBox.Show(win,"无法恢复旧版，当前版本已保留。");}
+   });
+  }else Caption(body,"暂无可回退的其他版本，或正在同步。");
+  if(info!=null){
+   Caption(body,"数据源抽检 · 仅提示差异，不自动改写任务");
+   foreach(string check in info.checks)body.Children.Add(Txt(check,13,Brushes.Silver));
+   foreach(var log in info.history){
+    Caption(body,LocalTime(log.time)+"    新增 "+log.added.Length+"    修改 "+log.changed.Length+"    删除 "+log.removed.Length);
+    if(log.added.Length+log.changed.Length+log.removed.Length==0)body.Children.Add(Txt("初始基线",13,Brushes.Silver));
+    foreach(string t in log.added)body.Children.Add(Txt("＋  "+t,13,Brushes.Cyan));
+    foreach(string t in log.changed)body.Children.Add(Txt("~  "+t,13,Brushes.White));
+    foreach(string t in log.removed)body.Children.Add(Txt("−  "+t,13,Brushes.LightSalmon));
+   }
+  }
+  win.ShowDialog();
  }
  static string MapKey(string key){
   switch(key){
@@ -138,7 +242,7 @@ class Overlay:Window{
   if(dbWindow!=null){dbWindow.Activate();return;}
   var root=new DockPanel{Margin=new Thickness(18)};
   var win=new Window{Owner=host,Title="UT-TFM  ·  任务库",Width=Math.Min(920,SystemParameters.WorkArea.Width),Height=Math.Min(660,SystemParameters.WorkArea.Height),MinWidth=690,MinHeight=460,Content=root,Background=B("#101010"),FontFamily=host.FontFamily,WindowStyle=WindowStyle.None,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-  dbWindow=win;win.Closed+=(s,e)=>dbWindow=null;
+  dbWindow=win;win.Closed+=(s,e)=>{dbWindow=null;catalogChanged=null;};
   win.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)win.Close();};
   var header=new DockPanel{Background=B("#101010"),Margin=new Thickness(0,0,0,14)};
   DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
@@ -215,21 +319,24 @@ class Overlay:Window{
    state.Text="Tarkov.dev   ·   "+catalog.updated+"    "+items.Length+" / "+catalog.tasks.Length+" 条";
    show();
   };
-  var update=Tool(header,"更新任务库",()=>{
-   if(downloading)return;
-   downloading=true;state.Text="正在检查 GitHub…";
-   System.Threading.ThreadPool.QueueUserWorkItem(_=>{
-    Catalog next=null;
-    try{next=DownloadDB();}catch(Exception){}
-    Dispatcher.BeginInvoke(new Action(()=>{
-     downloading=false;if(next!=null)catalog=next;
-     if(dbWindow!=win)return;
-     if(next==null){state.Text="更新失败，仍使用本地库";return;}
-     merchant.ItemsSource=new[]{"全部商人"}.Concat(catalog.tasks.Select(t=>t.trader).Distinct().OrderBy(v=>v)).ToArray();
-     merchant.SelectedIndex=0;refresh();state.Text+=" · 已更新";
-    }));
-   });
-  });
+  var update=Tool(header,"检查更新",()=>CheckCatalog(true));
+  var logButton=Tool(header,"版本记录",()=>History(win));DockPanel.SetDock(logButton,Dock.Right);
+  var metaText=Txt("",12,Brushes.Silver);metaText.Margin=new Thickness(0,0,0,9);DockPanel.SetDock(metaText,Dock.Top);
+  root.Children.Insert(1,metaText);
+  Action syncView=()=>{
+   update.IsEnabled=!downloading;
+   update.Content=current.paused?"恢复更新":"检查更新";
+   metaText.Text="版本 "+current.hash.Substring(0,8)+"    /    上游检查 "+(current.meta==null?"未知":LocalTime(current.meta.checkedAt))+"    /    数据发布 "+(current.meta==null?catalog.updated:LocalTime(current.meta.published))+"    "+(current.paused?"自动更新已暂停  ":"")+syncStatus;
+  };
+  catalogChanged=()=>{
+   if(!downloading){
+    var selected=merchant.SelectedItem as string;
+    merchant.ItemsSource=new[]{"全部商人"}.Concat(catalog.tasks.Select(t=>t.trader).Distinct().OrderBy(v=>v)).ToArray();
+    merchant.SelectedItem=selected;if(merchant.SelectedIndex<0)merchant.SelectedIndex=0;refresh();
+   }
+   syncView();
+  };
+  syncView();
   DockPanel.SetDock(update,Dock.Right);header.Children.Add(state);
   list.SelectionChanged+=(s,e)=>show();search.TextChanged+=(s,e)=>refresh();
   foreach(var box in new[]{merchant,mapChoice,tracking})box.SelectionChanged+=(s,e)=>refresh();
@@ -1290,6 +1397,7 @@ class Overlay:Window{
  ShowInTaskbar=false;ShowActivated=false;Closing+=(s,e)=>{if(!ending){e.Cancel=true;Hide();RefreshMaps();}};
  timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(s,e)=>Scan();timer.Start();
  CreateHost();
+ host.ContentRendered+=(s,e)=>CheckCatalog(false);
  }
  [STAThread]public static void Main(string[] args){
  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
@@ -1308,6 +1416,17 @@ class Overlay:Window{
  win.SetLayer(11,false);using(var ctx=stairView.RenderOpen())win.Paint(ctx,1200,800,true);
  if(win.mainHits.Any(t=>t.spot.k=="stairs"))throw new Exception("stairs visible");
  win.SetLayer(11,true);win.mainHits.Clear();
+ if(current.meta==null)throw new Exception("missing snapshot metadata");
+ var baseSync=syncJson.Serialize(current.meta);
+ var same=FetchLatest(current,(key,max)=>key=="sync.json"?baseSync:null);
+ if(same.hash!=current.hash)throw new Exception("metadata");
+ bool badHash=false;
+ try{FetchLatest(current,(key,max)=>key=="sync.json"?baseSync.Replace(current.hash,new string('a',64)):"broken");}catch(InvalidDataException){badHash=true;}
+ if(!badHash)throw new Exception("checksum");
+ string testFile=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".json");
+ try{AtomicSave(testFile,current);same.paused=true;AtomicSave(testFile,same);if(!ReadSnapshot(testFile).paused)throw new Exception("rollback pause");}
+ finally{if(File.Exists(testFile))File.Delete(testFile);}
+ Console.WriteLine("Sync metadata, checksum rejection and rollback OK");
  win.TestTiles();
  win.SelectMap(0);
  var sample=catalog.tasks.First(t=>t.pins.Any(pt=>PinMap(pt)>=0));
