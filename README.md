@@ -6,7 +6,7 @@
 
 Windows x64 · .NET Framework 4.8。下载后直接双击运行，常规地图和资源已内置，无需安装、解压或运行脚本。程序未签名。
 
-SHA-256 `ACF84B9D27B1B203FACDF0CC0C6CF6A08F849B67D78666760ADD985AAE25E3F6`
+SHA-256 `E20A3138AFFE33660FF4503BAB1106130AFFE1EC1382E3860533159943AE8279`
 
 ## 任务库
 
@@ -14,8 +14,13 @@ SHA-256 `ACF84B9D27B1B203FACDF0CC0C6CF6A08F849B67D78666760ADD985AAE25E3F6`
 
 - 点击目标点可加入追踪并跳转。当前 11 张地图内有 180 个任务的 469 个可用坐标，楼层由坐标推算。候选位置并不表示物品必然在此处。
 - 「加入当前地图」把任务加入本地清单，方便手动定位。单个目标可在任务清单中勾选，在任务库中标记完成会同步勾选该任务已加入的所有目标。清单状态由用户维护，不会自动读取游戏账户。
-- EXE 内置任务库，可离线使用。「更新任务库」只从 GitHub 下载已发布的 [公共 JSON](data/tasks.json)。更新失败时保留原数据。更新缓存为 `%LocalAppData%\UT-TFM.tasks.json`，个人进度及自定义标记保存在 `%LocalAppData%\UT-TFM.json`，不会上传。
-- 维护者可在仓库根目录使用 Node.js 20+ 运行 `node tools/tasks.cjs` 重新生成数据。核对任务和坐标后发布 `data/tasks.json`，已安装的客户端即可手动获取。未设置自动定时发布。
+### 任务库更新与回退
+
+- [GitHub Actions](https://github.com/Huh-DIETHGOD/UT-TFM/actions/workflows/task-sync.yml) 按 UTC 每天 00:17、06:17、12:17、18:17 检查 Tarkov.dev。任务 ID、中文覆盖率、目标、点位、任务数量大幅变化等校验失败时停止发布。前四项抽检任务还会尝试读取 Wiki 和 TarkovTracker，差异只在记录里提示。
+- [同步状态](data/sync.json) 包含上游检查时间、数据发布日期、SHA-256、任务数量、抽检结果和最近 12 次发布摘要。无变化时仅刷新检查信息。完整历史见 [任务数据提交记录](https://github.com/Huh-DIETHGOD/UT-TFM/commits/main/data/tasks.json)。
+- EXE 启动先加载本地库，再后台检查 GitHub。仅内容摘要变化时下载公共 [任务库](data/tasks.json)，验证后原子替换。断网或校验失败时继续使用本地库。任务库窗口可点击「检查更新」。
+- 「任务库 → 版本记录」可在获得新版后回退到上一版本。回退后暂停启动同步，点击「恢复更新」解除。缓存和备份分别为 `%LocalAppData%\UT-TFM.tasks.json.snapshot` 和 `%LocalAppData%\UT-TFM.tasks.json.previous`。个人进度和自定义标记保存在 `%LocalAppData%\UT-TFM.json`，不上传，也不随任务库回退。
+- 仓库维护者可手动运行工作流，或在仓库根目录使用 Node.js 22 执行 `node tools/tasks.cjs`。同步仅针对公开任务数据，游戏进度仍由用户维护。
 
 ## 楼梯图层
 
