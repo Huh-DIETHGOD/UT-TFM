@@ -24,7 +24,7 @@ public class Map {public string id;public GeometryGroup[] risks;public string na
  if(rotation==270)return new Point(p.z-bounds[0][1],p.x-bounds[1][0]);
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
-public class Goal {public int map,level;public string name;public bool pinned,done;public double x,y;}
+public class Goal {public string questId;public int map,level;public string name;public bool pinned,done;public double x,y;}
 public class Options {public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
@@ -55,7 +55,200 @@ class Overlay:Window{
  Goal dropping;
  Button goalsButton;
  IEnumerable<Goal> LocalGoals(){return o.goals.Where(g=>g.map==o.map);}
+
+ public class ObjectivePin {public string map,step;public double x,y,z;}
+ public class Quest {
+  public string id,name,en,trader;public int level,xp;public string[] maps,steps,requires;public ObjectivePin[] pins;
+  public override string ToString(){return name;}
+ }
+ public class Catalog {public int version;public string updated,source;public Quest[] tasks;}
+ static string dbPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"UT-TFM.tasks.json");
+ static Catalog catalog;
+ static Catalog ParseDB(string raw){
+  var db=new JavaScriptSerializer{MaxJsonLength=5000000,RecursionLimit=18}.Deserialize<Catalog>(raw);
+  DateTime day;
+  if(db==null||db.version!=1||!DateTime.TryParseExact(db.updated,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out day)||db.tasks==null||db.tasks.Length<300||db.tasks.Length>5000)throw new InvalidDataException();
+  var seen=new HashSet<string>();
+  foreach(var q in db.tasks){
+   if(q==null||String.IsNullOrWhiteSpace(q.id)||!seen.Add(q.id)||String.IsNullOrWhiteSpace(q.name)||String.IsNullOrWhiteSpace(q.trader)||q.en==null||q.maps==null||q.steps==null||q.requires==null||q.pins==null||q.pins.Any(p=>p==null||p.map==null||Double.IsNaN(p.x+p.y+p.z)||Double.IsInfinity(p.x+p.y+p.z)))throw new InvalidDataException();
+  }
+  return db;
+ }
+ static void LoadDB(){
+  catalog=ParseDB(Read("tasks.json"));
+  try{
+   if(File.Exists(dbPath)&&new FileInfo(dbPath).Length<5000000){
+    var cached=ParseDB(File.ReadAllText(dbPath));
+    if(String.CompareOrdinal(cached.updated,catalog.updated)>=0)catalog=cached;
+   }
+  }catch(Exception){}
+ }
+ static Catalog DownloadDB(){
+  var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://raw.githubusercontent.com/Huh-DIETHGOD/UT-TFM/main/data/tasks.json");
+  request.Timeout=12000;request.ReadWriteTimeout=12000;request.UserAgent="UT-TFM";request.AllowAutoRedirect=false;
+  using(var response=request.GetResponse())
+  using(var input=response.GetResponseStream())
+  using(var data=new MemoryStream()){
+   byte[] buf=new byte[16384];int n;
+   while((n=input.Read(buf,0,buf.Length))>0){if(data.Length+n>4900000)throw new InvalidDataException();data.Write(buf,0,n);}
+   var body=System.Text.Encoding.UTF8.GetString(data.ToArray());var db=ParseDB(body);
+   if(String.CompareOrdinal(db.updated,catalog.updated)<0)throw new InvalidDataException();
+   var temp=dbPath+Guid.NewGuid().ToString("N")+".tmp";
+   try{
+    File.WriteAllText(temp,body);
+    if(File.Exists(dbPath))File.Replace(temp,dbPath,null);else File.Move(temp,dbPath);
+   }finally{if(File.Exists(temp))File.Delete(temp);}
+   return db;
+  }
+ }
+ static string MapKey(string key){
+  switch(key){
+   case "ground-zero-21":case "ground-zero-tutorial":return "ground-zero";
+   case "night-factory":return "factory";
+   case "the-lab-dark":return "the-lab";
+   default:return key;
+  }
+ }
+ static string MapTitle(string key){
+  var area=maps.FirstOrDefault(v=>v.id==MapKey(key));
+  if(area!=null)return area.name;
+  switch(key){case "the-labyrinth":return "迷宫";case "icebreaker":return "破冰船";case "end-of-the-line":return "终点";default:return key;}
+ }
+ static int PinMap(ObjectivePin p){
+  int i=Array.FindIndex(maps,v=>v.id==MapKey(p.map));if(i<0)return -1;
+  var area=maps[i];var uv=area.XY(new Spot{x=p.x,z=p.z});
+  return uv.X>=0&&uv.X<=area.W&&uv.Y>=0&&uv.Y<=area.H?i:-1;
+ }
+ Goal ImportGoal(Quest q,ObjectivePin pin){
+  int index=pin==null?o.map:PinMap(pin);
+  if(index<0)return null;
+  var point=pin==null?null:new Spot{x=pin.x,y=pin.y,z=pin.z};
+  var pos=point==null?new Point():maps[index].XY(point);
+  var found=o.goals.FirstOrDefault(g=>g.questId==q.id&&g.map==index&&(pin==null||(g.pinned&&Math.Abs(g.x-pos.X)<.01&&Math.Abs(g.y-pos.Y)<.01)));
+  if(found!=null)return found;
+  if(index!=o.map)SelectMap(index);
+  var goal=new Goal{questId=q.id,name=q.name,map=index,level=point==null?floor:GetFloor(point),x=pos.X,y=pos.Y,pinned=pin!=null};
+  if(pin!=null&&q.pins.Length>1)goal.name+=" #"+(Array.IndexOf(q.pins,pin)+1);
+  o.goals.Add(goal);return goal;
+ }
+ bool downloading;
+ Window dbWindow;
+ void OpenCatalog(){
+  Dismiss();Restore();
+  if(dbWindow!=null){dbWindow.Activate();return;}
+  var root=new DockPanel{Margin=new Thickness(18)};
+  var win=new Window{Owner=host,Title="UT-TFM  ·  任务库",Width=Math.Min(920,SystemParameters.WorkArea.Width),Height=Math.Min(660,SystemParameters.WorkArea.Height),MinWidth=690,MinHeight=460,Content=root,Background=B("#101010"),FontFamily=host.FontFamily,WindowStyle=WindowStyle.None,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  dbWindow=win;win.Closed+=(s,e)=>dbWindow=null;
+  win.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)win.Close();};
+  var header=new DockPanel{Background=B("#101010"),Margin=new Thickness(0,0,0,14)};
+  DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
+  var close=Tool(header,"✕",()=>win.Close());DockPanel.SetDock(close,Dock.Right);
+  var title=Txt("UT-TFM    /    任 务 库",19,Brushes.Cyan);title.FontWeight=FontWeights.Bold;title.Width=206;
+  title.MouseLeftButtonDown+=(s,e)=>win.DragMove();header.Children.Add(title);
+  var state=Txt("",12,Brushes.Silver);
+  var bar=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,12)};
+  DockPanel.SetDock(bar,Dock.Top);root.Children.Add(bar);
+  var search=new TextBox{Width=210,Height=34,FontSize=14,Padding=new Thickness(8,0,8,0),VerticalContentAlignment=VerticalAlignment.Center,Background=B("#1b1b1b"),Foreground=Brushes.White,CaretBrush=Brushes.Cyan,BorderBrush=B("#444444"),ToolTip="搜索中英文名称、商人或任务目标"};
+  bar.Children.Add(search);
+  Func<string[],double,ComboBox> filter=(items,width)=>{
+   var box=new ComboBox{ItemsSource=items,SelectedIndex=0,Width=width,Height=34,Margin=new Thickness(8,0,0,0),VerticalContentAlignment=VerticalAlignment.Center};
+   bar.Children.Add(box);return box;
+  };
+  var merchant=filter(new[]{"全部商人"}.Concat(catalog.tasks.Select(q=>q.trader).Distinct().OrderBy(v=>v)).ToArray(),157);
+  var mapChoice=filter(new[]{"全部地图"}.Concat(maps.Select(v=>v.name)).Concat(new[]{"不限地图 / 未列明"}).ToArray(),138);
+  var tracking=filter(new[]{"全部状态","追踪中","已完成","未加入"},106);
+  var list=new ListBox{Background=B("#171717"),BorderBrush=B("#323232"),Foreground=Brushes.White,FontSize=14,Width=249,Padding=new Thickness(4)};
+  ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+  var rowStyle=new Style(typeof(ListBoxItem));rowStyle.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(8,9,6,9)));
+  var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Control.ForegroundProperty,Brushes.Black));rowStyle.Triggers.Add(hover);
+  list.ItemContainerStyle=rowStyle;root.Children.Add(list);
+  var detail=new StackPanel{Margin=new Thickness(18,0,12,0)};
+  var scroll=new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};root.Children.Add(scroll);
+  Func<Quest,int> statusOf=q=>o.goals.Any(g=>g.questId==q.id&&!g.done)?1:o.goals.Any(g=>g.questId==q.id)?2:3;
+  Action refresh=null;
+  Action<Quest,ObjectivePin> track=(q,pin)=>{
+   var goal=ImportGoal(q,pin);if(goal==null)return;
+   goal.done=false;dropping=null;placing=measuring=false;marks.Clear();
+   if(goal.map!=o.map)SelectMap(goal.map);
+   if(goal.pinned){mainCenter=new Point(goal.x,goal.y);floor=goal.level;o.auto=false;mainZoom=3;Build();}
+   Save();RefreshMaps();win.Close();
+  };
+  Action show=()=>{
+   detail.Children.Clear();scroll.ScrollToTop();
+   var q=list.SelectedItem as Quest;
+   if(q==null){Caption(detail,"没有匹配的任务，请调整搜索条件。");return;}
+   var heading=Txt(q.name,21,Brushes.White);heading.FontWeight=FontWeights.Bold;detail.Children.Add(heading);
+   detail.Children.Add(Txt(q.en,13,Brushes.Silver));
+   Caption(detail,q.trader+"    /    "+(q.level>0?"Lv. "+q.level:"未列等级")+"    /    "+q.xp.ToString("N0")+" XP");
+   var areas=String.Join("、",q.maps.Select(MapTitle).Distinct());
+   detail.Children.Add(Txt(areas==""?"不限地图 / 未列明":areas,14,Brushes.Cyan));
+   var reqs=catalog.tasks.Where(t=>q.requires.Contains(t.id)).Select(t=>t.name).ToArray();
+   if(reqs.Length>0)Caption(detail,"前置关联    "+String.Join("、",reqs));
+   Caption(detail,"任务目标");
+   foreach(string step in q.steps){var row=Txt("·  "+step,14,Brushes.White);row.Margin=new Thickness(3,4,0,5);detail.Children.Add(row);}
+   var actions=Line(detail,2);
+   var add=Tool(actions,"加入当前地图 · "+m.name,()=>track(q,null));Active(add,true);
+   bool done=statusOf(q)==2;
+   Tool(actions,done?"恢复追踪":"标记已完成",()=>{
+    if(statusOf(q)==3)ImportGoal(q,null);
+    foreach(var g in o.goals.Where(x=>x.questId==q.id))g.done=!done;
+    Save();RefreshMaps();refresh();
+   });
+   var pins=q.pins.Where(p=>PinMap(p)>=0).ToArray();
+   if(pins.Length==0)Caption(detail,"没有适用的坐标。加入清单后可手动标点。");
+   else{
+    Caption(detail,"点击目标点，加入追踪并跳转地图 · 楼层按坐标推算");
+    foreach(var p in pins.OrderByDescending(pt=>MapKey(pt.map)==m.id)){
+     var b=Tool(detail,MapTitle(p.map)+"   /   "+(Array.IndexOf(q.pins,p)+1)+"    "+p.step,()=>track(q,p));
+     b.HorizontalContentAlignment=HorizontalAlignment.Left;b.ToolTip=p.step;
+    }
+   }
+  };
+  refresh=()=>{
+   string term=search.Text.Trim();var last=list.SelectedItem as Quest;
+   var items=catalog.tasks.Where(q=>(merchant.SelectedIndex<=0||q.trader==(string)merchant.SelectedItem)
+    &&(mapChoice.SelectedIndex<=0||(mapChoice.SelectedIndex>maps.Length?q.maps.Length==0:q.maps.Any(k=>MapKey(k)==maps[mapChoice.SelectedIndex-1].id)))
+    &&(tracking.SelectedIndex<=0||tracking.SelectedIndex==statusOf(q))
+    &&(term==""||(q.name+" "+q.en+" "+q.trader+" "+String.Join(" ",q.steps)).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).ToArray();
+   list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null&&q.id==last.id)??items.FirstOrDefault();
+   if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
+   state.Text="Tarkov.dev   ·   "+catalog.updated+"    "+items.Length+" / "+catalog.tasks.Length+" 条";
+   show();
+  };
+  var update=Tool(header,"更新任务库",()=>{
+   if(downloading)return;
+   downloading=true;state.Text="正在检查 GitHub…";
+   System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+    Catalog next=null;
+    try{next=DownloadDB();}catch(Exception){}
+    Dispatcher.BeginInvoke(new Action(()=>{
+     downloading=false;if(next!=null)catalog=next;
+     if(dbWindow!=win)return;
+     if(next==null){state.Text="更新失败，仍使用本地库";return;}
+     merchant.ItemsSource=new[]{"全部商人"}.Concat(catalog.tasks.Select(t=>t.trader).Distinct().OrderBy(v=>v)).ToArray();
+     merchant.SelectedIndex=0;refresh();state.Text+=" · 已更新";
+    }));
+   });
+  });
+  DockPanel.SetDock(update,Dock.Right);header.Children.Add(state);
+  list.SelectionChanged+=(s,e)=>show();search.TextChanged+=(s,e)=>refresh();
+  foreach(var box in new[]{merchant,mapChoice,tracking})box.SelectionChanged+=(s,e)=>refresh();
+  refresh();
+  if(tray==null){
+   win.Opacity=0;win.ShowInTaskbar=false;
+   win.Loaded+=(sender,args)=>{
+    search.Text="Debut";if(list.Items.Count==0)throw new Exception("task search");
+    search.Text="首秀";if(list.Items.Count==0)throw new Exception("Chinese search");
+    search.Clear();mapChoice.SelectedIndex=1;if(list.Items.Count==0)throw new Exception("map filter");
+    tracking.SelectedIndex=2;if(list.Items.Count!=0)throw new Exception("task state filter");
+    Console.WriteLine("Catalog UI search and filters OK");win.Close();
+   };
+  }
+  win.ShowDialog();
+ }
+
  void TaskPage(Panel body){
+  ControlButton(body,"打开任务库   ·   "+catalog.tasks.Length+" 条",OpenCatalog,true);
   var local=LocalGoals().ToArray();
   Caption(body,m.name+"  /  本地任务     "+local.Count(g=>g.done)+" / "+local.Length+" 已完成");
   Caption(body,"输入任务名，按 Enter 添加。进度需手动勾选。");
@@ -1018,6 +1211,7 @@ class Overlay:Window{
   satellite.ToolTip="在线卫星底图 · 再次点击返回离线地图";
   satStatus=Txt("",12,Brushes.Cyan);satStatus.VerticalAlignment=VerticalAlignment.Top;satStatus.HorizontalAlignment=HorizontalAlignment.Left;
   satStatus.Margin=new Thickness(17,56,0,0);satStatus.Background=B("#dc141414");satStatus.Padding=new Thickness(6,3,6,3);satStatus.IsHitTestVisible=false;area.Children.Add(satStatus);
+  Tool(tabs,"任务库",OpenCatalog);
   goalsButton=Tool(tabs,"任务",()=>{dropping=null;OpenPanel(goalsButton,3);});
   dial=Txt("N\n▲\n▽",16,Brushes.Cyan);dial.TextAlignment=TextAlignment.Center;dial.RenderTransformOrigin=new Point(.5,.5);dial.Margin=new Thickness(20);dial.VerticalAlignment=VerticalAlignment.Top;dial.HorizontalAlignment=HorizontalAlignment.Right;area.Children.Add(dial);
   var tools=new StackPanel{VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(16,16,16,38)};area.Children.Add(tools);
@@ -1100,7 +1294,7 @@ class Overlay:Window{
  [STAThread]public static void Main(string[] args){
  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
  CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
- maps=json.Deserialize<Map[]>(Read("maps.json"));ReadRisks();IndexSteps();
+ maps=json.Deserialize<Map[]>(Read("maps.json"));ReadRisks();IndexSteps();LoadDB();
  if(args.Length>0&&args[0]=="--test"){
  var win=new Overlay(true);int n=0;
  foreach(var levelMap in maps){
@@ -1115,6 +1309,14 @@ class Overlay:Window{
  if(win.mainHits.Any(t=>t.spot.k=="stairs"))throw new Exception("stairs visible");
  win.SetLayer(11,true);win.mainHits.Clear();
  win.TestTiles();
+ win.SelectMap(0);
+ var sample=catalog.tasks.First(t=>t.pins.Any(pt=>PinMap(pt)>=0));
+ var chosenPin=sample.pins.First(pt=>PinMap(pt)>=0);
+ var tracked=win.ImportGoal(sample,chosenPin);
+ if(!tracked.pinned||win.ImportGoal(sample,chosenPin)!=tracked||win.o.goals.Count!=1)throw new Exception("task duplicate");
+ if(json.Deserialize<Options>(json.Serialize(win.o)).goals[0].questId!=sample.id)throw new Exception("task id");
+ win.o.goals.Clear();win.SelectMap(0);
+ Console.WriteLine("Task catalog "+catalog.tasks.Length+" rows, "+catalog.tasks.Sum(t=>t.pins.Count(pt=>PinMap(pt)>=0))+" usable pins OK");
  int covered=0;
  foreach(var original in json.Deserialize<RiskMap[]>(Read("hazards.json"))){
   var atlas=maps.First(mm=>mm.id==original.id);
@@ -1154,7 +1356,7 @@ class Overlay:Window{
  win.o.diameter=420;win.Resize();win.CreateHost();
  win.host.ShowInTaskbar=false;win.host.ShowActivated=false;win.host.Opacity=0;
  win.ShowInTaskbar=false;win.ShowActivated=false;win.Opacity=0;
- win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();
+ win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();win.OpenCatalog();
  if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=14)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
