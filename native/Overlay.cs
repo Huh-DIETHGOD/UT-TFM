@@ -25,7 +25,7 @@ public class Map {public string id;public GeometryGroup[] risks;public string na
  return new Point(bounds[0][0]-p.x,p.z-bounds[0][1]);}
 }
 public class Goal {public string questId;public int map,level;public string name;public bool pinned,done;public double x,y;}
-public class Options {public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -155,7 +155,7 @@ class Overlay:Window{
  Action catalogChanged;
  void CheckCatalog(bool manual){
   if(downloading||(!manual&&current.paused))return;
-  downloading=true;syncStatus="正在检查 GitHub…";if(catalogChanged!=null)catalogChanged();
+  downloading=true;syncStatus="正在检查 GitHub…";if(catalogChanged!=null)catalogChanged();if(!downloading)RefreshMaps();
   var old=current;
   System.Threading.ThreadPool.QueueUserWorkItem(_=>{
    Snapshot next=null;Catalog ready=null;
@@ -170,7 +170,7 @@ class Overlay:Window{
     downloading=false;
     if(next==null)syncStatus="检查失败 · 保留本地库";
     else{current=next;catalog=ready;syncStatus=old.hash==next.hash?"与仓库一致":"已更新";}
-    if(catalogChanged!=null)catalogChanged();
+    if(catalogChanged!=null)catalogChanged();if(!downloading)RefreshMaps();
    }));
   });
  }
@@ -188,7 +188,7 @@ class Overlay:Window{
   if(prev!=null&&!current.paused&&!downloading&&prev.hash!=current.hash){
    Tool(body,"回退至 "+ParseDB(prev.body).updated+"  ·  "+prev.hash.Substring(0,10),()=>{
     try{
-     var restored=ValidateSnapshot(prev);prev.paused=true;AtomicSave(syncPath,prev);current=prev;catalog=restored;syncStatus="已回退";win.Close();if(catalogChanged!=null)catalogChanged();
+     var restored=ValidateSnapshot(prev);prev.paused=true;AtomicSave(syncPath,prev);current=prev;catalog=restored;syncStatus="已回退";win.Close();if(catalogChanged!=null)catalogChanged();if(!downloading)RefreshMaps();
     }catch(Exception){MessageBox.Show(win,"无法恢复旧版，当前版本已保留。");}
    });
   }else Caption(body,"暂无可回退的其他版本，或正在同步。");
@@ -231,13 +231,14 @@ class Overlay:Window{
   var found=o.goals.FirstOrDefault(g=>g.questId==q.id&&g.map==index&&(pin==null||(g.pinned&&Math.Abs(g.x-pos.X)<.01&&Math.Abs(g.y-pos.Y)<.01)));
   if(found!=null)return found;
   if(index!=o.map)SelectMap(index);
-  var goal=new Goal{questId=q.id,name=q.name,map=index,level=point==null?floor:GetFloor(point),x=pos.X,y=pos.Y,pinned=pin!=null};
+  var goal=new Goal{questId=q.id,name=q.name,map=index,level=point==null?floor:LevelAt(maps[index],point),x=pos.X,y=pos.Y,pinned=pin!=null};
   if(pin!=null&&q.pins.Length>1)goal.name+=" #"+(Array.IndexOf(q.pins,pin)+1);
   o.goals.Add(goal);return goal;
  }
  bool downloading;
  Window dbWindow;
- void OpenCatalog(){
+ void OpenCatalog(){OpenCatalogFor(null);}
+ void OpenCatalogFor(List<TaskMarker> nearby){
   Dismiss();Restore();
   if(dbWindow!=null){dbWindow.Activate();return;}
   var root=new DockPanel{Margin=new Thickness(18)};
@@ -270,6 +271,7 @@ class Overlay:Window{
   var scroll=new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};root.Children.Add(scroll);
   Func<Quest,int> statusOf=q=>o.goals.Any(g=>g.questId==q.id&&!g.done)?1:o.goals.Any(g=>g.questId==q.id)?2:3;
   Action refresh=null;
+  if(nearby!=null){var reset=Tool(bar,"此处 · 查看全部",()=>{nearby=null;refresh();});reset.Click+=(s,e)=>reset.Visibility=Visibility.Collapsed;}
   Action<Quest,ObjectivePin> track=(q,pin)=>{
    var goal=ImportGoal(q,pin);if(goal==null)return;
    goal.done=false;dropping=null;placing=measuring=false;marks.Clear();
@@ -288,7 +290,9 @@ class Overlay:Window{
    detail.Children.Add(Txt(areas==""?"不限地图 / 未列明":areas,14,Brushes.Cyan));
    var reqs=catalog.tasks.Where(t=>q.requires.Contains(t.id)).Select(t=>t.name).ToArray();
    if(reqs.Length>0)Caption(detail,"前置关联    "+String.Join("、",reqs));
-   Caption(detail,"任务目标");
+   if(nearby!=null)foreach(var loc in nearby.Where(x=>x.quest.id==q.id))
+    detail.Children.Add(Txt("此处  ·  "+m.name+"  "+FloorTag(loc.level)+"    "+loc.pin.step,14,Brushes.Plum));
+   Caption(detail,"目标与需求");
    foreach(string step in q.steps){var row=Txt("·  "+step,14,Brushes.White);row.Margin=new Thickness(3,4,0,5);detail.Children.Add(row);}
    var actions=Line(detail,2);
    var add=Tool(actions,"加入当前地图 · "+m.name,()=>track(q,null));Active(add,true);
@@ -303,18 +307,18 @@ class Overlay:Window{
    else{
     Caption(detail,"点击目标点，加入追踪并跳转地图 · 楼层按坐标推算");
     foreach(var p in pins.OrderByDescending(pt=>MapKey(pt.map)==m.id)){
-     var b=Tool(detail,MapTitle(p.map)+"   /   "+(Array.IndexOf(q.pins,p)+1)+"    "+p.step,()=>track(q,p));
+     var b=Tool(detail,MapTitle(p.map)+"  "+FloorTag(LevelAt(maps[PinMap(p)],new Spot{x=p.x,y=p.y,z=p.z}))+"   /   "+(Array.IndexOf(q.pins,p)+1)+"    "+p.step,()=>track(q,p));
      b.HorizontalContentAlignment=HorizontalAlignment.Left;b.ToolTip=p.step;
     }
    }
   };
   refresh=()=>{
    string term=search.Text.Trim();var last=list.SelectedItem as Quest;
-   var items=catalog.tasks.Where(q=>(merchant.SelectedIndex<=0||q.trader==(string)merchant.SelectedItem)
+   var items=catalog.tasks.Where(q=>(nearby==null||nearby.Any(loc=>loc.quest.id==q.id))&&(merchant.SelectedIndex<=0||q.trader==(string)merchant.SelectedItem)
     &&(mapChoice.SelectedIndex<=0||(mapChoice.SelectedIndex>maps.Length?q.maps.Length==0:q.maps.Any(k=>MapKey(k)==maps[mapChoice.SelectedIndex-1].id)))
     &&(tracking.SelectedIndex<=0||tracking.SelectedIndex==statusOf(q))
     &&(term==""||(q.name+" "+q.en+" "+q.trader+" "+String.Join(" ",q.steps)).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).ToArray();
-   list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null&&q.id==last.id)??items.FirstOrDefault();
+   list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null?q.id==last.id:nearby!=null&&q.id==nearby[0].quest.id)??items.FirstOrDefault();
    if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
    state.Text="Tarkov.dev   ·   "+catalog.updated+"    "+items.Length+" / "+catalog.tasks.Length+" 条";
    show();
@@ -344,6 +348,7 @@ class Overlay:Window{
   if(tray==null){
    win.Opacity=0;win.ShowInTaskbar=false;
    win.Loaded+=(sender,args)=>{
+    if(nearby!=null){if(list.SelectedItem!=nearby[0].quest||list.Items.Count!=nearby.Select(x=>x.quest.id).Distinct().Count())throw new Exception("quest detail");Console.WriteLine("Map quest detail OK");win.Close();return;}
     search.Text="Debut";if(list.Items.Count==0)throw new Exception("task search");
     search.Text="首秀";if(list.Items.Count==0)throw new Exception("Chinese search");
     search.Clear();mapChoice.SelectedIndex=1;if(list.Items.Count==0)throw new Exception("map filter");
@@ -424,7 +429,7 @@ class Overlay:Window{
  }
  static readonly Brush mineInk=new SolidColorBrush(Color.FromArgb(84,255,29,40));
  static readonly Brush boundaryInk=new SolidColorBrush(Color.FromArgb(61,255,144,12));
- static Brush RiskColor(int index){if(index==11)return stepInk;return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
+ static Brush RiskColor(int index){if(index==12)return Brushes.Plum;if(index==11)return stepInk;return index==8?Brushes.Tomato:index==9?Brushes.Orange:Brushes.Gold;}
  static readonly Brush scavInk=new SolidColorBrush(Color.FromArgb(92,255,222,25));
  void DrawRiskAreas(DrawingContext dc,double ratio,Spot selected){
   if(floor!=1||ratio<=0)return;
@@ -443,6 +448,51 @@ class Overlay:Window{
  }
   Matrix mainViewMatrix,miniViewMatrix;
  Point mainAreaPin,miniAreaPin;
+ static string FloorTag(int n){return n<0?"B"+(-n):n+"F";}
+ sealed class TaskMarker {public Quest quest;public ObjectivePin pin;public Point uv;public int level;}
+ sealed class TaskGroup {public Point at;public Rect box;public List<TaskMarker> entries=new List<TaskMarker>();}
+ readonly List<TaskGroup> mainTasks=new List<TaskGroup>(),miniTasks=new List<TaskGroup>();
+ readonly List<TaskMarker> locations=new List<TaskMarker>();
+ readonly Dictionary<string,FormattedText> badges=new Dictionary<string,FormattedText>();
+ Catalog indexedCatalog;Map indexedMap;
+ List<TaskMarker> TaskLocations(){
+  if(indexedCatalog==catalog&&indexedMap==m)return locations;
+  indexedCatalog=catalog;indexedMap=m;locations.Clear();
+  foreach(var q in catalog.tasks)foreach(var pin in q.pins){
+   if(PinMap(pin)!=o.map)continue;
+   var p=new Spot{x=pin.x,y=pin.y,z=pin.z};var uv=m.XY(p);int level=GetFloor(p);
+   if(locations.Any(a=>a.quest==q&&a.pin.step==pin.step&&a.level==level&&(a.uv-uv).LengthSquared<1))continue;
+   locations.Add(new TaskMarker{quest=q,pin=pin,uv=uv,level=level});
+  }
+  return locations;
+ }
+ void DrawTasks(DrawingContext d,Matrix view,double w,double h,bool main){
+  var groups=main?mainTasks:miniTasks;groups.Clear();if(!o.showTasks)return;
+  foreach(var loc in TaskLocations().OrderByDescending(t=>t.level==floor)){
+   var at=view.Transform(loc.uv);if(at.X<0||at.X>w||at.Y<0||at.Y>h)continue;
+   var group=groups.FirstOrDefault(g=>Math.Abs(g.at.X-at.X)<54&&Math.Abs(g.at.Y-at.Y)<23);
+   if(group==null){group=new TaskGroup{at=at};groups.Add(group);}
+   group.entries.Add(loc);
+  }
+  double pulse=Math.Max(0,until[12]-clock.ElapsedMilliseconds);
+  var edge=new Pen(Brushes.Plum,1+(pulse>0?1-Math.Cos(pulse*Math.PI/250):0));
+  var bg=B("#ec201825");
+  foreach(var group in groups){
+   var at=group.at;int level=group.entries[0].level;
+   int count=group.entries.Select(t=>t.quest.id).Distinct().Count();
+   string label=FloorTag(level)+(group.entries.Any(t=>t.level!=level)?"↕":"")+(count>1?" ×"+count:"");
+   FormattedText msg;
+   if(!badges.TryGetValue(label,out msg))badges[label]=msg=new FormattedText(label,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI Semibold"),12,Brushes.White,1);
+   double width=msg.Width+10;
+   var box=new Rect(Math.Max(0,Math.Min(w-width,at.X-width/2)),at.Y<29?at.Y+7:at.Y-27,width,19);
+   group.box=box;
+   d.PushOpacity(level==floor||pulse>0?1:.68);
+   d.DrawLine(edge,at,new Point(at.X,box.Y+9));
+   d.DrawEllipse(Brushes.Plum,new Pen(Brushes.Black,1),at,4,4);
+   d.DrawRoundedRectangle(bg,edge,box,4,4);
+   d.DrawText(msg,new Point(box.X+5,box.Y+(19-msg.Height)/2));d.Pop();
+  }
+ }
  void DrawGoals(DrawingContext d,Matrix view,bool main){
   foreach(var g in LocalGoals().Where(t=>t.pinned&&!t.done&&t.level==floor)){
    var p=new Point(g.x,g.y);var q=view.Transform(p);
@@ -543,6 +593,7 @@ class Overlay:Window{
  if(taken.Any(a=>a.IntersectsWith(r)))continue;taken.Add(r);hits.Add(new Hit(p,r,q));
  d.DrawRoundedRectangle(labelShade,null,r,3,3);d.DrawText(label,new Point(r.X+3,r.Y+1));}}
  DrawSteps(d,view,w,h,main,hits);
+ DrawTasks(d,view,w,h,main);
  DrawGoals(d,view,main);
  if(located){
  var q=view.Transform(player);
@@ -571,9 +622,10 @@ class Overlay:Window{
  d.Pop();}
  static double Num(object v){return Convert.ToDouble(v);}
  static bool Between(double v,object a,object b){return v>=Math.Min(Num(a),Num(b))&&v<=Math.Max(Num(a),Num(b));}
- int GetFloor(Spot p){
+ int GetFloor(Spot p){return LevelAt(m,p);}
+ static int LevelAt(Map area,Spot p){
  int best=1;double score=double.MinValue;
- foreach(var f in m.floors)foreach(var r in f.regions??new object[0][]){
+ foreach(var f in area.floors)foreach(var r in f.regions??new object[0][]){
  if(p.y<Num(r[0])||p.y>=Num(r[1]))continue;
  var boxes=r[2] as object[];
  if(boxes!=null&&!boxes.Any(b=>{var pair=(object[])b;var a=(object[])pair[0];var c=(object[])pair[1];return Between(p.x,a[0],c[0])&&Between(p.z,a[1],c[1]);}))continue;
@@ -992,10 +1044,10 @@ class Overlay:Window{
   }
  }
 
- static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman","stairs"};
- static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV 参考区","楼梯"};
- static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","▱","⌁"};
- bool Enabled(int i){if(i==11)return o.showStairs;if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
+ static readonly string[] keys={"label","pmc","scav","transit","spawn","boss","key","power","mine","boundary","marksman","stairs","questPin"};
+ static readonly string[] labels={"地点名称","PMC 撤离点","SCAV 撤离点","转移点","PMC 出生点","BOSS 刷新区","钥匙房","电源开关","雷区","狙击手区域","狙击 SCAV 参考区","楼梯","任务地点"};
+ static readonly string[] symbols={"◎","⇥","⇥","⇄","▲","☠","⚿","ϟ","⚠","◇","▱","⌁","◆"};
+ bool Enabled(int i){if(i==12)return o.showTasks;if(i==11)return o.showStairs;if(i>=8)return (o.riskLayers&(1<<(i-8)))!=0;return i==0?o.names:i==1?o.exits:(o.bits&(1<<i))!=0;}
 
  sealed class Hit {
   public Spot spot;public Rect box;public Point at;
@@ -1004,7 +1056,7 @@ class Overlay:Window{
  readonly List<Hit> mainHits=new List<Hit>(),miniHits=new List<Hit>();
  Spot mainTip,miniTip;
  readonly System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
- readonly long[] until=new long[12];
+ readonly long[] until=new long[13];
  readonly DispatcherTimer pulses=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(40)};
  void RedrawPins(){InvalidateVisual();if(canvas!=null)canvas.InvalidateVisual();}
  void TickPins(){
@@ -1012,6 +1064,10 @@ class Overlay:Window{
   RedrawPins();
  }
  void ChoosePin(bool main,Point pt){
+  if(o.showTasks){
+   var group=(main?mainTasks:miniTasks).LastOrDefault(g=>g.box.Contains(pt)||(g.at-pt).LengthSquared<=25);
+   if(group!=null){OpenCatalogFor(group.entries);return;}
+  }
   var near=(main?mainHits:miniHits).Where(h=>h.box.Contains(pt)).OrderBy(h=>h.spot.k=="stairs").ThenBy(h=>(h.at-pt).LengthSquared).Select(h=>h.spot).ToList();
   var inverse=main?mainViewMatrix:miniViewMatrix;
   if(floor==1&&inverse.HasInverse){
@@ -1066,10 +1122,10 @@ class Overlay:Window{
  void SetLayer(int i,bool on){
   if(on&&!Enabled(i)){until[i]=clock.ElapsedMilliseconds+1500;pulses.Start();}
   if(!on){until[i]=0;if(mainTip!=null&&mainTip.k==keys[i])mainTip=null;if(miniTip!=null&&miniTip.k==keys[i])miniTip=null;}
- if(i==11){o.showStairs=on;return;}
+ if(i==12){o.showTasks=on;return;}if(i==11){o.showStairs=on;return;}
  if(i>=8){if(on)o.riskLayers|=1<<(i-8);else o.riskLayers&=~(1<<(i-8));return;}
  if(i==0)o.names=on;else if(i==1)o.exits=on;else if(on)o.bits|=1<<i;else o.bits&=~(1<<i);}
- Button[] rows=new Button[14];
+ Button[] rows=new Button[15];
  Button card,all,manual,maxBtn;
  TextBlock hint,dial,coords;
  StackPanel floors;
@@ -1223,13 +1279,13 @@ class Overlay:Window{
   Active(ruler,measuring);canvas.Cursor=dropping!=null||placing||measuring?Cursors.Cross:Cursors.Hand;
   all.Content=Enumerable.Range(0,keys.Length).Any(Enabled)?"全部隐藏":"全部显示";
   for(int i=0;i<rows.Length;i++){
-   bool on=i==12?o.follow:i==13?o.color:Enabled(i);
+   bool on=i==13?o.follow:i==14?o.color:Enabled(i);
    var row=new DockPanel();
    var track=new Border{CornerRadius=new CornerRadius(10),Width=32,Height=17,Background=on?Brushes.Cyan:Brushes.DimGray,Child=new System.Windows.Shapes.Ellipse{Fill=on?Brushes.Black:Brushes.LightGray,Width=13,Height=13,Margin=new Thickness(2),HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left}};
    DockPanel.SetDock(track,Dock.Right);row.Children.Add(track);
-   if(i<keys.Length){var count=Txt(m.points.Count(x=>x.k==keys[i]&&(i!=11||x.stairFloor==floor))+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
+   if(i<keys.Length){var count=Txt((i==12?TaskLocations().Count:m.points.Count(x=>x.k==keys[i]&&(i!=11||x.stairFloor==floor)))+"   ",12,Brushes.DarkGray);DockPanel.SetDock(count,Dock.Right);row.Children.Add(count);}
    var icon=Txt(i<keys.Length?symbols[i]:"",17,on?(i>=8?RiskColor(i):Brushes.Cyan):Brushes.Gray);icon.Width=i<keys.Length?29:0;icon.FontFamily=new FontFamily("Segoe UI Symbol");if(i==11)row.Children.Add(new System.Windows.Shapes.Path{Data=StepPath(),Stretch=Stretch.Uniform,Width=15,Height=13,Margin=new Thickness(0,0,14,0),Stroke=icon.Foreground,StrokeThickness=1.6});else if(i==6)row.Children.Add(new System.Windows.Shapes.Path{Data=KeyIcon(),Stroke=icon.Foreground,StrokeThickness=1.6,Width=29,Height=17});else row.Children.Add(icon);
-   row.Children.Add(Txt(i<keys.Length?labels[i]:i==12?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
+   row.Children.Add(Txt(i<keys.Length?labels[i]:i==13?"自动跟随":"彩色地图",14,on?Brushes.White:Brushes.Silver));
    rows[i].Content=row;
   }
  }
@@ -1299,8 +1355,8 @@ class Overlay:Window{
   var heading=new DockPanel();side.Children.Add(heading);
   all=Tool(heading,"",()=>{bool show=!Enumerable.Range(0,keys.Length).Any(Enabled);for(int i=0;i<keys.Length;i++)SetLayer(i,show);focus=null;});DockPanel.SetDock(all,Dock.Right);heading.Children.Add(Txt(" ◈   地 图 图 层",16,Brushes.White));
   for(int i=0;i<rows.Length;i++){
-   if(i==12){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
-   int j=i;rows[i]=Tool(side,"",()=>{if(j==13){o.color=!o.color;Build();}else if(j==12){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
+   if(i==13){var pos=Txt(" ◎   我 的 位 置",16,Brushes.White);pos.Margin=new Thickness(0,18,0,10);side.Children.Add(pos);hint=Txt("",13,Brushes.Silver);side.Children.Add(hint);}
+   int j=i;rows[i]=Tool(side,"",()=>{if(j==14){o.color=!o.color;Build();}else if(j==13){o.follow=!o.follow;if(o.follow&&located)mainCenter=center=player;}else{SetLayer(j,!Enabled(j));focus=null;}});
    rows[i].Height=38;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
   }
   manual=Tool(side,"",()=>{dropping=null;measuring=false;marks.Clear();placing=!placing;});
@@ -1475,8 +1531,12 @@ class Overlay:Window{
  win.o.diameter=420;win.Resize();win.CreateHost();
  win.host.ShowInTaskbar=false;win.host.ShowActivated=false;win.host.Opacity=0;
  win.ShowInTaskbar=false;win.ShowActivated=false;win.Opacity=0;
- win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();win.OpenCatalog();
- if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=14)throw new Exception("chrome");
+ win.o.color=false;win.Build();win.host.Show();win.timer.Start();win.host.UpdateLayout();
+ win.SelectMap(PinMap(chosenPin));win.o.showTasks=true;
+ using(var dc=new DrawingVisual().RenderOpen())win.DrawTasks(dc,Matrix.Identity,win.m.W,win.m.H,true);
+ var badge=win.mainTasks.First();win.ChoosePin(true,badge.at);win.SetLayer(12,false);win.SelectMap(0);
+ win.OpenCatalog();
+ if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=15)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
  bmp.Render((Visual)win.host.Content);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));using(var stream=File.Create("preview.png"))enc.Save(stream);}

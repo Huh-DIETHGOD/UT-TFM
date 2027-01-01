@@ -1,0 +1,34 @@
+name: Compile UT-TFM
+on:
+  push:
+    branches: [build/windows-questpins]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile desktop executable
+        working-directory: native
+        shell: powershell
+        run: |
+          ./rebuild.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item UT-TFM.exe ../UT-TFM.exe
+          Get-FileHash ../UT-TFM.exe
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ../UT-TFM.exe
+          git commit -m "Build standalone Windows x64 executable"
+          git push origin HEAD:build/windows-questpins
+      - name: Test desktop
+        working-directory: native
+        shell: powershell
+        run: |
+          ./check.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./Test.exe --test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./Test.exe --test --satellite
