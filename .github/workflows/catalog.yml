@@ -1,0 +1,20 @@
+name: Prepare public task catalog
+on:
+  push:
+    branches: [build/task-snapshot]
+    paths: [tools/tasks.cjs]
+permissions:
+  contents: write
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/tasks.cjs
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tasks.json
+          git commit -m "Generate regular task catalog"
+          git push origin HEAD:build/task-snapshot
