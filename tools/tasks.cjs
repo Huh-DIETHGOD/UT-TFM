@@ -36,6 +36,50 @@ async function run(){
  const db={version:1,updated:new Date().toISOString().slice(0,10),source:'https://json.tarkov.dev/regular/tasks',tasks};
  console.log('Stats',tasks.length,tasks.filter(t=>t.pins.length).length,tasks.reduce((s,t)=>s+t.pins.length,0));
  console.log('Example',JSON.stringify(tasks.find(t=>t.pins.length)||tasks[0]).slice(0,600));
- fs.mkdirSync('data',{recursive:true});fs.writeFileSync('data/tasks.json',JSON.stringify(db));
+ const old=JSON.parse(fs.readFileSync('data/tasks.json','utf8'));
+ const path='data/sync.json';
+ const last=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,'utf8')):null;
+ const byId=list=>new Map(list.map(q=>[q.id,q]));
+ const before=byId(old.tasks),after=byId(tasks);
+ const added=tasks.filter(q=>!before.has(q.id));
+ const removed=old.tasks.filter(q=>!after.has(q.id));
+ const changed=tasks.filter(q=>before.has(q.id)&&JSON.stringify(q)!==JSON.stringify(before.get(q.id)));
+ const countPins=list=>list.reduce((n,q)=>n+q.pins.length,0);
+ if(removed.length>old.tasks.length*.05||added.length>old.tasks.length*.25||countPins(tasks)<countPins(old.tasks)*.85||tasks.some(q=>!q.en||!q.trader||!q.steps.length||!q.steps.every(s=>typeof s==='string'&&s.trim())||!Number.isInteger(q.xp)||!Number.isInteger(q.level)||q.pins.some(p=>typeof p.map!=='string'||Math.abs(p.x)>10000||Math.abs(p.z)>10000)))throw Error('Suspicious task changes - review before publishing');
+ const sample=['5936d90786f7742b1420ba5b','5936da9e86f7742d65037edf','5d2495a886f77425cd51e403','5967733e86f774602332fc84'];
+ if(sample.some(id=>!after.has(id)))throw Error('Missing reference tasks');
+ const fetchRef=async url=>{
+  const r=await fetch(url,{headers:{'User-Agent':'UT-TFM-catalog/1.0 (https://github.com/Huh-DIETHGOD/UT-TFM)'},signal:AbortSignal.timeout(12000)});
+  if(!r.ok)throw Error('reference unavailable');
+  return r.text();
+ };
+ let other=[];
+ try{other=JSON.parse(await fetchRef('https://raw.githubusercontent.com/TarkovTracker/tarkovdata/master/quests.json'))}catch{}
+ const checks=[];
+ for(const id of sample){
+  const q=after.get(id),match=other.find(t=>t.gameId===id);
+  let wiki='未获取';
+  try{
+   const title=encodeURIComponent(q.en.replace(/ /g,'_'));
+   const html=await fetchRef('https://escapefromtarkov.fandom.com/wiki/'+title);
+   const heading=html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<[^>]*>/g,'').trim();
+   const merchant=html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').match(/(?:Given by|Trader|Giver)\s*:?\s*(Prapor|Therapist|Mechanic)\b/i)?.[1];
+   if(heading)wiki=heading.toLowerCase()!==q.en.toLowerCase()?'名称待核对':merchant?(q.trader.toLowerCase().includes(merchant.toLowerCase())?'名称和商人一致':'商人待核对'):'仅名称一致';
+  }catch{}
+  const tracker=!match?'未获取':match.title.toLowerCase()===q.en.toLowerCase()?'名称一致':'名称差异';
+  checks.push(q.name+' · Wiki '+wiki+' / Tracker '+tracker);
+ }
+ const now=new Date().toISOString();
+ const names=arr=>arr.map(t=>t.name);
+ const log={time:now,added:names(added),removed:names(removed),changed:names(changed)};
+ const history=last?.history||[];
+ const different=added.length+removed.length+changed.length>0;
+ if(different||!last)history.unshift(log);
+ if(different)fs.writeFileSync('data/tasks.json',JSON.stringify(db));
+ const body=fs.readFileSync('data/tasks.json');
+ const digest=require('node:crypto').createHash('sha256').update(body).digest('hex');
+ const meta={version:1,checked:now,published:different?now:last?.published||old.updated,sha256:digest,count:tasks.length,checks,history:history.slice(0,12)};
+ fs.writeFileSync(path,JSON.stringify(meta,null,2)+'\n');
+ console.log('Sync OK',meta.count,added.length,changed.length,removed.length,checks);
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
