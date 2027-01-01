@@ -34,7 +34,7 @@ public class Appearance {
   fade=Math.Max(15,Math.Min(100,fade));tint=Math.Max(0,Math.Min(3,tint));
  }
 }
-public class Options {public Appearance look=new Appearance();public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public bool hideJournal,trackedMap;public Appearance look=new Appearance();public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -247,37 +247,36 @@ class Overlay:Window{
  bool downloading;
  Window dbWindow;
  void OpenCatalog(){OpenCatalogFor(null);}
- void OpenCatalogFor(List<TaskMarker> nearby){
+ void OpenCatalogFor(List<TaskMarker> nearby,string preferred=null){
   Dismiss();Restore();
   if(dbWindow!=null){dbWindow.Activate();return;}
   var root=new DockPanel{Margin=new Thickness(18)};
-  var win=new Window{Owner=host,Title="UT-TFM  ·  任务库",Width=Math.Min(920,SystemParameters.WorkArea.Width),Height=Math.Min(660,SystemParameters.WorkArea.Height),MinWidth=690,MinHeight=460,Content=root,Background=B("#101010"),FontFamily=host.FontFamily,WindowStyle=WindowStyle.None,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-  dbWindow=win;win.Closed+=(s,e)=>{dbWindow=null;catalogChanged=null;};
+  var win=new Window{Owner=host,Title="UT-TFM  ·  任务库",Width=Math.Min(1020,SystemParameters.WorkArea.Width),Height=Math.Min(710,SystemParameters.WorkArea.Height),MinWidth=680,MinHeight=450,AllowsTransparency=true,Content=Frame(root,"#101214",new Thickness(0)),Background=Brushes.Transparent,FontFamily=host.FontFamily,WindowStyle=WindowStyle.None,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  DarkScroll(root);dbWindow=win;win.Closed+=(s,e)=>{dbWindow=null;catalogChanged=null;};
   win.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)win.Close();};
-  var header=new DockPanel{Background=B("#101010"),Margin=new Thickness(0,0,0,14)};
+  var header=new DockPanel{Background=Brushes.Transparent,Margin=new Thickness(0,0,0,14)};
   DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
   var close=Tool(header,"✕",()=>win.Close());DockPanel.SetDock(close,Dock.Right);
-  var title=Txt("UT-TFM    /    任 务 库",19,Brushes.Cyan);title.FontWeight=FontWeights.Bold;title.Width=206;
+  var title=Txt("UT-TFM   /   任务库",19,Brushes.Cyan);title.FontWeight=FontWeights.Bold;title.Width=185;
   title.MouseLeftButtonDown+=(s,e)=>win.DragMove();header.Children.Add(title);
   var state=Txt("",12,Brushes.Silver);
-  var bar=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,12)};
+  var bar=new WrapPanel{Margin=new Thickness(0,0,0,14)};
   DockPanel.SetDock(bar,Dock.Top);root.Children.Add(bar);
   var search=new TextBox{Width=210,Height=34,FontSize=14,Padding=new Thickness(8,0,8,0),VerticalContentAlignment=VerticalAlignment.Center,Background=B("#1b1b1b"),Foreground=Brushes.White,CaretBrush=Brushes.Cyan,BorderBrush=B("#444444"),ToolTip="搜索中英文名称、商人或任务目标"};
-  bar.Children.Add(search);
+  search.Template=SearchSkin("搜索任务、商人或目标");bar.Children.Add(search);
   Func<string[],double,ComboBox> filter=(items,width)=>{
    var box=new ComboBox{ItemsSource=items,SelectedIndex=0,Width=width,Height=34,Margin=new Thickness(8,0,0,0),VerticalContentAlignment=VerticalAlignment.Center};
-   bar.Children.Add(box);return box;
+   box.Template=SelectSkin();box.ItemContainerStyle=ChoiceStyle(typeof(ComboBoxItem));bar.Children.Add(box);return box;
   };
   var merchant=filter(new[]{"全部商人"}.Concat(catalog.tasks.Select(q=>q.trader).Distinct().OrderBy(v=>v)).ToArray(),157);
   var mapChoice=filter(new[]{"全部地图"}.Concat(maps.Select(v=>v.name)).Concat(new[]{"不限地图 / 未列明"}).ToArray(),138);
   var tracking=filter(new[]{"全部状态","追踪中","已完成","未加入"},106);
   var list=new ListBox{Background=B("#171717"),BorderBrush=B("#323232"),Foreground=Brushes.White,FontSize=14,Width=249,Padding=new Thickness(4)};
   ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
-  var rowStyle=new Style(typeof(ListBoxItem));rowStyle.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(8,9,6,9)));
-  var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Control.ForegroundProperty,Brushes.Black));rowStyle.Triggers.Add(hover);
-  list.ItemContainerStyle=rowStyle;root.Children.Add(list);
-  var detail=new StackPanel{Margin=new Thickness(18,0,12,0)};
-  var scroll=new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};root.Children.Add(scroll);
+  list.Background=Brushes.Transparent;list.BorderThickness=new Thickness(0);list.ItemContainerStyle=ChoiceStyle(typeof(ListBoxItem));
+  root.Children.Add(Frame(list,"#171a1d",new Thickness(0,0,12,0)));
+  var detail=new StackPanel{Margin=new Thickness(20,17,16,20)};
+  var scroll=new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};root.Children.Add(Frame(scroll,"#171a1d",new Thickness(0)));
   Func<Quest,int> statusOf=q=>o.goals.Any(g=>g.questId==q.id&&!g.done)?1:o.goals.Any(g=>g.questId==q.id)?2:3;
   Action refresh=null;
   if(nearby!=null){var reset=Tool(bar,"此处 · 查看全部",()=>{nearby=null;refresh();});reset.Click+=(s,e)=>reset.Visibility=Visibility.Collapsed;}
@@ -302,8 +301,8 @@ class Overlay:Window{
    if(nearby!=null)foreach(var loc in nearby.Where(x=>x.quest.id==q.id))
     detail.Children.Add(Txt("此处  ·  "+m.name+"  "+FloorTag(loc.level)+"    "+loc.pin.step,14,Brushes.Plum));
    Caption(detail,"目标与需求");
-   foreach(string step in q.steps){var row=Txt("·  "+step,14,Brushes.White);row.Margin=new Thickness(3,4,0,5);detail.Children.Add(row);}
-   var actions=Line(detail,2);
+   foreach(string step in q.steps){var row=Txt("◇   "+step,14,Brushes.White);row.Margin=new Thickness(12,9,12,9);detail.Children.Add(Frame(row,"#202429",new Thickness(0,3,0,2)));}
+   var actions=Line(detail,2);actions.Margin=new Thickness(0,16,0,7);
    var add=Tool(actions,"加入当前地图 · "+m.name,()=>track(q,null));Active(add,true);
    bool done=statusOf(q)==2;
    Tool(actions,done?"恢复追踪":"标记已完成",()=>{
@@ -327,7 +326,7 @@ class Overlay:Window{
     &&(mapChoice.SelectedIndex<=0||(mapChoice.SelectedIndex>maps.Length?q.maps.Length==0:q.maps.Any(k=>MapKey(k)==maps[mapChoice.SelectedIndex-1].id)))
     &&(tracking.SelectedIndex<=0||tracking.SelectedIndex==statusOf(q))
     &&(term==""||(q.name+" "+q.en+" "+q.trader+" "+String.Join(" ",q.steps)).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).ToArray();
-   list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null?q.id==last.id:nearby!=null&&q.id==nearby[0].quest.id)??items.FirstOrDefault();
+   list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null?q.id==last.id:nearby!=null?q.id==nearby[0].quest.id:q.id==preferred)??items.FirstOrDefault();
    if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
    state.Text="Tarkov.dev   ·   "+catalog.updated+"    "+items.Length+" / "+catalog.tasks.Length+" 条";
    show();
@@ -368,6 +367,110 @@ class Overlay:Window{
   win.ShowDialog();
  }
 
+ static ControlTemplate Skin(string type,string body){
+  return (ControlTemplate)System.Windows.Markup.XamlReader.Parse("<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='"+type+"'>"+body+"</ControlTemplate>");
+ }
+ static ControlTemplate SearchSkin(string hint){
+  return Skin("TextBox",@"<Border Name='box' Background='#101214' CornerRadius='8' BorderBrush='#353a40' BorderThickness='1' Padding='11,0'><Grid><TextBlock Name='hint' Foreground='#92999f' VerticalAlignment='Center' Visibility='Collapsed' Text='"+hint+@"'/><ScrollViewer Name='PART_ContentHost' VerticalAlignment='Center'/></Grid></Border>
+   <ControlTemplate.Triggers><Trigger Property='Text' Value=''><Setter TargetName='hint' Property='Visibility' Value='Visible'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='box' Property='BorderBrush' Value='Cyan'/></Trigger></ControlTemplate.Triggers>");
+ }
+ Border Frame(UIElement content,string color,Thickness margin){
+  return new Border{Child=content,Margin=margin,CornerRadius=new CornerRadius(11),Background=B(color),BorderBrush=B("#30353a"),BorderThickness=new Thickness(1)};
+ }
+ void DarkScroll(FrameworkElement parent){
+  var style=new Style(typeof(System.Windows.Controls.Primitives.ScrollBar));
+  style.Setters.Add(new Setter(FrameworkElement.WidthProperty,9.0));
+  style.Setters.Add(new Setter(Control.TemplateProperty,Skin("ScrollBar",@"<Grid Background='Transparent'><Track Name='PART_Track' Orientation='Vertical' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border Background='#485155' Margin='2' CornerRadius='3'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></Grid>")));
+  parent.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)]=style;
+ }
+ ControlTemplate SelectSkin(){
+  return Skin("ComboBox",@"<Grid><ToggleButton Focusable='False' IsChecked='{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}'><ToggleButton.Template><ControlTemplate TargetType='ToggleButton'><Border Name='bg' Background='#202428' BorderBrush='#393f44' BorderThickness='1' CornerRadius='8'><TextBlock Text='⌄' Foreground='Cyan' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,10,4'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='bg' Property='BorderBrush' Value='Cyan'/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template></ToggleButton>
+   <TextBlock IsHitTestVisible='False' Text='{TemplateBinding SelectionBoxItem}' Foreground='White' TextTrimming='CharacterEllipsis' Margin='11,0,28,0' VerticalAlignment='Center'/>
+   <Popup Name='PART_Popup' AllowsTransparency='True' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}'><Border Background='#1b1f21' BorderBrush='#384044' BorderThickness='1' CornerRadius='9' MinWidth='{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}' Padding='5'><ScrollViewer MaxHeight='315' VerticalScrollBarVisibility='Auto'><ItemsPresenter/></ScrollViewer></Border></Popup></Grid>");
+ }
+ Style ChoiceStyle(Type type){
+  var style=new Style(type);
+  style.Setters.Add(new Setter(Control.TemplateProperty,Skin(type.Name,@"<Border Name='bg' Background='Transparent' Margin='1,2' CornerRadius='7' Padding='10,9'><TextBlock Name='txt' Text='{Binding}' Foreground='#e1e6e9' TextWrapping='Wrap'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='bg' Property='Background' Value='#293034'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='bg' Property='Background' Value='#123739'/><Setter TargetName='txt' Property='Foreground' Value='Cyan'/></Trigger></ControlTemplate.Triggers>")));
+  return style;
+ }
+ Border journal;
+ StackPanel cards;
+ TextBox findTask;
+ TextBlock taskTotal;
+ Button pending,finished,expandSteps,trackedOnly;
+ bool past,expanded;
+ string journalKey;
+ Catalog shownCatalog;
+ void CreateJournal(DockPanel layout){
+  var body=new DockPanel{Margin=new Thickness(14,16,12,10)};
+  journal=new Border{Width=286,Background=B("#121416"),BorderBrush=B("#2b3033"),BorderThickness=new Thickness(1,0,0,0),Child=body};
+  DockPanel.SetDock(journal,Dock.Right);layout.Children.Add(journal);
+  var head=new StackPanel();DockPanel.SetDock(head,Dock.Top);body.Children.Add(head);
+  var title=new DockPanel();head.Children.Add(title);
+  var close=Tool(title,"›",()=>o.hideJournal=true);DockPanel.SetDock(close,Dock.Right);close.ToolTip="收起任务栏";
+  taskTotal=Txt("",17,Brushes.White);taskTotal.FontWeight=FontWeights.Bold;title.Children.Add(taskTotal);
+  var note=Txt("本地追踪  ·  未同步游戏账号",12,Brushes.DarkGray);note.Margin=new Thickness(1,2,0,14);head.Children.Add(note);
+  var modes=Line(head,2);
+  pending=Tool(modes,"已接任务",()=>past=false);finished=Tool(modes,"已完成",()=>past=true);
+  findTask=new TextBox{Height=36,Margin=new Thickness(1,10,1,8),FontSize=13,VerticalContentAlignment=VerticalAlignment.Center,Foreground=Brushes.White,CaretBrush=Brushes.Cyan};
+  findTask.Template=SearchSkin("搜索当前地图任务或商人");head.Children.Add(findTask);
+  findTask.TextChanged+=(s,e)=>RefreshJournal();
+  var opts=Line(head,2);
+  expandSteps=Tool(opts,"目标详情",()=>expanded=!expanded);
+  trackedOnly=Tool(opts,"仅标已接",()=>o.trackedMap=!o.trackedMap);
+  trackedOnly.ToolTip="地图只显示已加入本地清单且未完成的任务地点";
+  var foot=Line(body,2);DockPanel.SetDock(foot,Dock.Bottom);foot.Margin=new Thickness(0,10,0,0);
+  Active(Tool(foot,"＋  任务库",OpenCatalog),true);
+  Button edit=null;edit=Tool(foot,"管理清单",()=>OpenPanel(edit,3));
+  cards=new StackPanel{Margin=new Thickness(0,8,4,0)};
+  var sc=new ScrollViewer{Content=cards,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+  DarkScroll(sc);body.Children.Add(sc);
+ }
+ void RefreshJournal(){
+  if(journal==null)return;
+  journal.Visibility=o.hideJournal?Visibility.Collapsed:Visibility.Visible;
+  var local=LocalGoals().ToList();
+  var groups=local.GroupBy(t=>String.IsNullOrEmpty(t.questId)?"manual"+local.IndexOf(t):t.questId).ToList();
+  int active=groups.Count(g=>g.Any(t=>!t.done));
+  goalsButton.Content=dropping==null?(o.hideJournal?"‹  已接 ":"任务 ")+active:"点击目标 · Esc 取消";
+  Active(goalsButton,dropping!=null||!o.hideJournal);
+  if(o.hideJournal)return;
+  string term=findTask.Text.Trim();
+  var key=o.map+"|"+past+"|"+expanded+"|"+o.trackedMap+"|"+term+"|"+json.Serialize(local);
+  if(shownCatalog==catalog&&key==journalKey)return;
+  journalKey=key;shownCatalog=catalog;
+  taskTotal.Text=m.name+"   /   任务";
+  pending.Content="已接任务  "+active;finished.Content="已完成  "+(groups.Count-active);
+  Active(pending,!past);Active(finished,past);Active(expandSteps,expanded);Active(trackedOnly,o.trackedMap);
+  cards.Children.Clear();
+  foreach(var group in groups.Where(g=>g.All(t=>t.done)==past)){
+   var quest=catalog.tasks.FirstOrDefault(t=>t.id==group.Key);
+   var goal=group.First(t=>t.done==past);
+   var name=quest==null?goal.name:quest.name;
+   if((name+" "+(quest==null?"":quest.trader+" "+quest.en)).IndexOf(term,StringComparison.OrdinalIgnoreCase)<0)continue;
+   var cardBody=new StackPanel{Margin=new Thickness(12)};
+   cards.Children.Add(Frame(cardBody,"#1b1e21",new Thickness(0,3,0,6)));
+   var title=Txt((past?"✓  ":"◆  ")+name,15,past?Brushes.Silver:Brushes.White);title.FontWeight=FontWeights.SemiBold;cardBody.Children.Add(title);
+   var targets=group.Where(t=>t.pinned&&t.done==past).ToList();
+   var desc=Txt((quest==null?"自定义":quest.trader)+"   ·   "+(targets.Count==0?"待标点":String.Join(" / ",targets.Select(t=>FloorTag(t.level)).Distinct())),12,Brushes.Cyan);
+   desc.Margin=new Thickness(0,5,0,7);cardBody.Children.Add(desc);
+   if(expanded&&quest!=null)foreach(var step in quest.steps)Caption(cardBody,"·  "+step);
+   foreach(var pin in targets){
+    var jump=Tool(cardBody,"⌖  "+FloorTag(pin.level)+"    定位目标 "+(targets.IndexOf(pin)+1),()=>{
+     dropping=null;placing=measuring=false;marks.Clear();floor=pin.level;o.auto=false;mainCenter=new Point(pin.x,pin.y);mainZoom=3;Build();
+    });jump.HorizontalContentAlignment=HorizontalAlignment.Left;
+   }
+   if(!past&&targets.Count==0)Tool(cardBody,"＋  在地图上标点",()=>{placing=measuring=false;marks.Clear();dropping=goal;Keyboard.ClearFocus();});
+   var actions=Line(cardBody,quest==null?1:2);actions.Margin=new Thickness(0,5,0,0);
+   if(quest!=null)Tool(actions,"任务详情",()=>OpenCatalogFor(null,quest.id));
+   Tool(actions,past?"恢复追踪":"完成任务",()=>{foreach(var t in group){t.done=!past;if(dropping==t)dropping=null;}});
+  }
+  if(cards.Children.Count==0){
+   var empty=Txt(term!=""?"没有匹配的任务":past?"当前地图暂无已完成任务":"还没有追踪任务\n从任务库选择任务，加入当前地图。",13,Brushes.Silver);
+   empty.Margin=new Thickness(12,24,12,24);empty.TextAlignment=TextAlignment.Center;
+   cards.Children.Add(Frame(empty,"#191c1e",new Thickness(0,5,0,0)));
+  }
+ }
  void TaskPage(Panel body){
   ControlButton(body,"打开任务库   ·   "+catalog.tasks.Length+" 条",OpenCatalog,true);
   var local=LocalGoals().ToArray();
@@ -479,6 +582,7 @@ class Overlay:Window{
   var groups=main?mainTasks:miniTasks;groups.Clear();var a=o.look;if(!o.showTasks||(!main&&!a.mini))return;
   var ink=inks[a.tint];
   foreach(var loc in TaskLocations().OrderByDescending(t=>t.level==floor)){
+   if(o.trackedMap&&!LocalGoals().Any(t=>t.questId==loc.quest.id&&!t.done))continue;
    if(a.onlyFloor&&loc.level!=floor)continue;
    if(a.hideDone&&o.goals.Any(t=>t.questId==loc.quest.id&&t.done)&&!o.goals.Any(t=>t.questId==loc.quest.id&&!t.done))continue;
    var at=view.Transform(loc.uv);if(at.X<0||at.X>w||at.Y<0||at.Y>h)continue;
@@ -1305,8 +1409,7 @@ class Overlay:Window{
   Active(satellite,o.satellite);satStatus.Visibility=o.satellite?Visibility.Visible:Visibility.Collapsed;
   if(o.satellite&&CurrentSource()==null)satStatus.Text="本地图或楼层暂无卫星图，显示离线底图";
   canvas.InvalidateVisual();
-  goalsButton.Content=dropping==null?"任务 "+LocalGoals().Count(g=>!g.done):"点击目标 · Esc 取消";
-  Active(goalsButton,dropping!=null);
+  RefreshJournal();
   toggleButton.Content=IsVisible&&pass?"穿透中 · 关闭浮窗":IsVisible?"▣  关闭浮窗":"▣  置顶浮窗";
   Active(toggleButton,IsVisible);
   connectButton.Content=folder==""?"▱  连接截图目录":"断开连接";
@@ -1348,7 +1451,7 @@ class Overlay:Window{
  Button Tool(Panel bar,string title,Action action){
   var btn=new Button{Content=title,Padding=new Thickness(10,0,10,0),Height=35,Margin=new Thickness(1),FontSize=13,Cursor=Cursors.Hand};
   Active(btn,false);
-  btn.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border Name='edge' BorderThickness='1' BorderBrush='#12ffffff' Background='{TemplateBinding Background}' CornerRadius='3' Padding='{TemplateBinding Padding}'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='edge' Property='BorderBrush' Value='Cyan'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='edge' Property='Opacity' Value='0.65'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
+  btn.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Border Name='edge' BorderThickness='1' BorderBrush='#12ffffff' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter VerticalAlignment='Center' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='edge' Property='BorderBrush' Value='Cyan'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='edge' Property='Opacity' Value='0.65'/></Trigger></ControlTemplate.Triggers></ControlTemplate>");
   btn.Click+=(sender,e)=>{action();if(!ending){RefreshMaps();Save();}};bar.Children.Add(btn);return btn;
  }
  void Maximize(){host.WindowState=host.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;}
@@ -1414,6 +1517,7 @@ class Overlay:Window{
    rows[i].Height=o.look.row;rows[i].HorizontalContentAlignment=HorizontalAlignment.Stretch;rows[i].Background=Brushes.Transparent;
   }
   manual=Tool(side,"",()=>{dropping=null;measuring=false;marks.Clear();placing=!placing;});
+  DarkScroll(scroll);CreateJournal(layout);
   var area=backdrop=new Grid{ClipToBounds=true};layout.Children.Add(area);
   var grid=new DrawingGroup();using(var dc=grid.Open()){
    dc.DrawRectangle(B("#191919"),new Pen(B("#282828"),1),new Rect(0,0,100,100));
@@ -1421,7 +1525,7 @@ class Overlay:Window{
   }
   area.Background=pattern=new DrawingBrush(grid){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,130,130)};
   canvas=new MainView{owner=this,ClipToBounds=true};area.Children.Add(canvas);
-  var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(14)};area.Children.Add(tabs);
+  var tabs=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(10,10,53,0)};area.Children.Add(tabs);
   Tool(tabs,"◧",()=>scroll.Visibility=scroll.IsVisible?Visibility.Collapsed:Visibility.Visible).ToolTip="收起 / 展开侧栏";
   floors=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(8,0,0,0)};tabs.Children.Add(floors);
   satellite=Tool(tabs,"卫星图",ToggleSatellite);
@@ -1429,7 +1533,7 @@ class Overlay:Window{
   satStatus=Txt("",12,Brushes.Cyan);satStatus.VerticalAlignment=VerticalAlignment.Top;satStatus.HorizontalAlignment=HorizontalAlignment.Left;
   satStatus.Margin=new Thickness(17,56,0,0);satStatus.Background=B("#dc141414");satStatus.Padding=new Thickness(6,3,6,3);satStatus.IsHitTestVisible=false;area.Children.Add(satStatus);
   Tool(tabs,"任务库",OpenCatalog);
-  goalsButton=Tool(tabs,"任务",()=>{dropping=null;OpenPanel(goalsButton,3);});
+  goalsButton=Tool(tabs,"任务",()=>{if(dropping!=null)dropping=null;else o.hideJournal=!o.hideJournal;});
   dial=Txt("N\n▲\n▽",16,Brushes.Cyan);dial.TextAlignment=TextAlignment.Center;dial.RenderTransformOrigin=new Point(.5,.5);dial.Margin=new Thickness(20);dial.VerticalAlignment=VerticalAlignment.Top;dial.HorizontalAlignment=HorizontalAlignment.Right;area.Children.Add(dial);
   var tools=new StackPanel{VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(16,16,16,38)};area.Children.Add(tools);
   Tool(tools,"⛶",Maximize).ToolTip="最大化 / 还原";
@@ -1455,7 +1559,7 @@ class Overlay:Window{
   canvas.MouseMove+=(s,e)=>{if(canvas.IsMouseCaptured&&mainScale>0){if(!draggedPin&&(e.GetPosition(canvas)-initial).Length<4)return;draggedPin=true;var p=basePoint-Unturn(e.GetPosition(canvas)-initial)/mainScale;mainCenter=new Point(Math.Max(0,Math.Min(m.W,p.X)),Math.Max(0,Math.Min(m.H,p.Y)));canvas.InvalidateVisual();}};
   canvas.MouseWheel+=(s,e)=>{double old=mainZoom;mainZoom=Math.Min(16,Math.Max(1,old*Math.Pow(1.25,Math.Sign(e.Delta))));var v=e.GetPosition(canvas)-new Point(canvas.ActualWidth/2,canvas.ActualHeight/2);mainCenter+=Unturn(v)*((1-old/mainZoom)/mainScale);if(mainZoom==1)mainCenter=new Point(m.W/2,m.H/2);canvas.InvalidateVisual();};
   canvas.MouseRightButtonUp+=(s,e)=>Menu();
-  host.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.F8&&!e.IsRepeat){PassClicks(!pass);e.Handled=true;return;}if(e.Key==Key.Escape){mainTip=miniTip=null;dropping=null;placing=measuring=false;marks.Clear();Keyboard.ClearFocus();RefreshMaps();}if(query.IsKeyboardFocused)return;if(e.Key==Key.OemQuestion){query.Focus();e.Handled=true;}if(e.Key==Key.P&&!e.IsRepeat){Toggle();e.Handled=true;}};
+  host.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.F8&&!e.IsRepeat){PassClicks(!pass);e.Handled=true;return;}if(e.Key==Key.Escape){mainTip=miniTip=null;dropping=null;placing=measuring=false;marks.Clear();Keyboard.ClearFocus();RefreshMaps();}if(query.IsKeyboardFocused||findTask.IsKeyboardFocused)return;if(e.Key==Key.OemQuestion){query.Focus();e.Handled=true;}if(e.Key==Key.P&&!e.IsRepeat){Toggle();e.Handled=true;}};
   host.Closed+=(s,e)=>{ending=true;Dismiss();pulses.Stop();timer.Stop();if(tray!=null){tray.Dispose();Save();}if(IsVisible)Hide();};
   RefreshMaps();
  }
@@ -1590,6 +1694,12 @@ class Overlay:Window{
  using(var dc=new DrawingVisual().RenderOpen())win.DrawTasks(dc,Matrix.Identity,win.m.W,win.m.H,true);
  var badge=win.mainTasks.First();win.ChoosePin(true,badge.at);win.SetLayer(12,false);win.SelectMap(0);
  win.OpenCatalog();
+ var testGoal=win.ImportGoal(sample,null);win.RefreshMaps();
+ if(!win.pending.Content.ToString().EndsWith("1"))throw new Exception("journal count");
+ win.findTask.Text="no-quest-matches-this";win.findTask.Clear();win.expanded=true;win.RefreshMaps();
+ testGoal.done=true;win.past=true;win.RefreshMaps();
+ if(!win.finished.Content.ToString().EndsWith("1"))throw new Exception("journal done");
+ win.o.goals.Clear();win.past=win.expanded=false;win.RefreshMaps();Console.WriteLine("Task journal OK");
  if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=15)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
