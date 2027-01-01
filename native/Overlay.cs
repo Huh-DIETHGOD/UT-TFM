@@ -34,7 +34,7 @@ public class Appearance {
   fade=Math.Max(15,Math.Min(100,fade));tint=Math.Max(0,Math.Min(3,tint));
  }
 }
-public class Options {public bool hideJournal,trackedMap;public Appearance look=new Appearance();public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
+public class Options {public string logPath,logScope;public long since;public bool useLog;public bool hideJournal,trackedMap;public Appearance look=new Appearance();public bool showTasks=true;public bool showStairs=true;public int riskLayers=7;public bool satellite;public List<Goal> goals=new List<Goal>();public int mode,angle;public bool locked,rim;public int diameter,shade,pov=30;public int bits=56,map=0,w=420,h=310;public double opacity=1,zoom=3,left=40,top=60;public bool color=false,round=true,follow=true,names=true,exits=true,auto=true;}
 class Overlay:Window{
  [System.Runtime.InteropServices.DllImport("user32.dll",EntryPoint="GetWindowLongPtrW",SetLastError=true)]
  static extern IntPtr WindowFlags(IntPtr window,int index);
@@ -270,7 +270,7 @@ class Overlay:Window{
   };
   var merchant=filter(new[]{"全部商人"}.Concat(catalog.tasks.Select(q=>q.trader).Distinct().OrderBy(v=>v)).ToArray(),157);
   var mapChoice=filter(new[]{"全部地图"}.Concat(maps.Select(v=>v.name)).Concat(new[]{"不限地图 / 未列明"}).ToArray(),138);
-  var tracking=filter(new[]{"全部状态","追踪中","已完成","未加入"},106);
+  var tracking=filter(FromLog?new[]{"日志状态","已接","已完成","未知","失败"}:new[]{"全部状态","追踪中","已完成","未加入"},106);
   var list=new ListBox{Background=B("#171717"),BorderBrush=B("#323232"),Foreground=Brushes.White,FontSize=14,Width=249,Padding=new Thickness(4)};
   ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
   list.Background=Brushes.Transparent;list.BorderThickness=new Thickness(0);list.ItemContainerStyle=ChoiceStyle(typeof(ListBoxItem));
@@ -278,6 +278,7 @@ class Overlay:Window{
   var detail=new StackPanel{Margin=new Thickness(20,17,16,20)};
   var scroll=new ScrollViewer{Content=detail,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};root.Children.Add(Frame(scroll,"#171a1d",new Thickness(0)));
   Func<Quest,int> statusOf=q=>o.goals.Any(g=>g.questId==q.id&&!g.done)?1:o.goals.Any(g=>g.questId==q.id)?2:3;
+  Func<Quest,int> filterState=q=>!FromLog?statusOf(q):EventKind(q.id)==10?1:EventKind(q.id)==12?2:EventKind(q.id)==11?4:3;
   Action refresh=null;
   if(nearby!=null){var reset=Tool(bar,"此处 · 查看全部",()=>{nearby=null;refresh();});reset.Click+=(s,e)=>reset.Visibility=Visibility.Collapsed;}
   Action<Quest,ObjectivePin> track=(q,pin)=>{
@@ -296,6 +297,7 @@ class Overlay:Window{
    Caption(detail,q.trader+"    /    "+(q.level>0?"Lv. "+q.level:"未列等级")+"    /    "+q.xp.ToString("N0")+" XP");
    var areas=String.Join("、",q.maps.Select(MapTitle).Distinct());
    detail.Children.Add(Txt(areas==""?"不限地图 / 未列明":areas,14,Brushes.Cyan));
+   if(FromLog)detail.Children.Add(Txt("游戏日志  ·  "+StatusName(EventKind(q.id))+"    /    以下追踪操作只修改手动清单",13,Brushes.Cyan));
    var reqs=catalog.tasks.Where(t=>q.requires.Contains(t.id)).Select(t=>t.name).ToArray();
    if(reqs.Length>0)Caption(detail,"前置关联    "+String.Join("、",reqs));
    if(nearby!=null)foreach(var loc in nearby.Where(x=>x.quest.id==q.id))
@@ -305,7 +307,7 @@ class Overlay:Window{
    var actions=Line(detail,2);actions.Margin=new Thickness(0,16,0,7);
    var add=Tool(actions,"加入当前地图 · "+m.name,()=>track(q,null));Active(add,true);
    bool done=statusOf(q)==2;
-   Tool(actions,done?"恢复追踪":"标记已完成",()=>{
+   Tool(actions,FromLog?(done?"手动清单 · 恢复":"手动清单 · 完成"):done?"恢复追踪":"标记已完成",()=>{
     if(statusOf(q)==3)ImportGoal(q,null);
     foreach(var g in o.goals.Where(x=>x.questId==q.id))g.done=!done;
     Save();RefreshMaps();refresh();
@@ -324,7 +326,7 @@ class Overlay:Window{
    string term=search.Text.Trim();var last=list.SelectedItem as Quest;
    var items=catalog.tasks.Where(q=>(nearby==null||nearby.Any(loc=>loc.quest.id==q.id))&&(merchant.SelectedIndex<=0||q.trader==(string)merchant.SelectedItem)
     &&(mapChoice.SelectedIndex<=0||(mapChoice.SelectedIndex>maps.Length?q.maps.Length==0:q.maps.Any(k=>MapKey(k)==maps[mapChoice.SelectedIndex-1].id)))
-    &&(tracking.SelectedIndex<=0||tracking.SelectedIndex==statusOf(q))
+    &&(tracking.SelectedIndex<=0||tracking.SelectedIndex==filterState(q))
     &&(term==""||(q.name+" "+q.en+" "+q.trader+" "+String.Join(" ",q.steps)).IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0)).ToArray();
    list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(q=>last!=null?q.id==last.id:nearby!=null?q.id==nearby[0].quest.id:q.id==preferred)??items.FirstOrDefault();
    if(list.SelectedItem!=null)list.ScrollIntoView(list.SelectedItem);
@@ -401,6 +403,254 @@ class Overlay:Window{
  bool past,expanded;
  string journalKey;
  Catalog shownCatalog;
+
+ // Only keep explicit quest notifications and profile boundaries; never save raw log content.
+ sealed class LogFact {
+  public long at,original;public string mode,profile,id;public int kind;
+ }
+ sealed class LogFeed {
+  class Cursor {
+   public long offset,stamp,created;public byte[] tail=new byte[0];public List<LogFact> facts=new List<LogFact>();
+  }
+  readonly Dictionary<string,Cursor> cache=new Dictionary<string,Cursor>(StringComparer.OrdinalIgnoreCase);
+  static readonly Regex header=new Regex(@"(?m)^\uFEFF?(\d{4}[-.]\d\d[-.]\d\d \d\d:\d\d:\d\d(?:[.,]\d{1,7})?)(?:\s*([+-]\d\d:\d\d))?\s*\|",RegexOptions.Compiled);
+  static readonly Regex context=new Regex(@"Session mode:\s*([\w-]+)|(?:Select(?:ed)?Profile|PrepareSelectedProfileLocally) ProfileId:\s*(\w+)",RegexOptions.IgnoreCase);
+  static readonly Regex notice=new Regex(@"ChatMessageReceived|(?:^|\|)(?:push-)?notifications\|.*?new_message",RegexOptions.IgnoreCase);
+  static readonly Regex files=new Regex(@"(?:^|[. _-])(?:(?:push-)?notifications|application|output)(?:[._ -].*)?\.log(?:\.\d+)?$",RegexOptions.IgnoreCase);
+  static object Field(Dictionary<string,object> obj,string key){object v;return obj!=null&&obj.TryGetValue(key,out v)?v:null;}
+  static void Parse(string block,Match h,List<LogFact> facts){
+   int end=block.IndexOf('\n');string line=end<0?block:block.Substring(0,end);
+   if(line.Length>8192)line=line.Substring(0,8192);
+   var c=context.Match(line);var n=notice.Match(line);if(!c.Success&&!n.Success)return;
+   DateTimeOffset time;
+   string raw=h.Groups[1].Value;
+   if(!DateTimeOffset.TryParse(raw.Substring(0,10).Replace('.','-')+raw.Substring(10).Replace(',','.')+" "+h.Groups[2].Value,CultureInfo.InvariantCulture,DateTimeStyles.AllowWhiteSpaces,out time))return;
+   long at=time.UtcDateTime.Ticks;
+   if(!n.Success){
+    if(line.IndexOf("|application|",StringComparison.OrdinalIgnoreCase)<0)return;
+    facts.Add(new LogFact{at=at,mode=c.Groups[1].Value,profile=c.Groups[2].Value});return;
+   }
+   int start=block.IndexOf('{'),last=block.LastIndexOf('}');if(start<0||last<=start||last-start>1048576)return;
+   try{
+    var root=new JavaScriptSerializer{RecursionLimit=60}.DeserializeObject(block.Substring(start,last-start+1)) as Dictionary<string,object>;
+    var msg=Field(root,"message") as Dictionary<string,object>;
+    int kind;if(!int.TryParse(Convert.ToString(Field(msg,"type")),out kind)||kind<10||kind>12)return;
+    var id=Regex.Match(Convert.ToString(Field(msg,"templateId"))??"",@"^([0-9a-fA-F]{24})(?:\s|$)");
+    if(!id.Success)return;
+    long dt,original=at;
+    if(long.TryParse(Convert.ToString(Field(msg,"dt")),out dt)){
+     if(dt>1000000000000L)dt/=1000;
+     if(dt>=1400000000L&&dt<4102444800L)original=new DateTime(1970,1,1).AddSeconds(dt).Ticks;
+    }
+    facts.Add(new LogFact{at=at,original=original,kind=kind,id=id.Groups[1].Value.ToLowerInvariant()});
+   }catch(ArgumentException){}catch(InvalidOperationException){}catch(FormatException){}catch(OverflowException){}
+  }
+  static void ReadMore(string path,Cursor c){
+   var info=new FileInfo(path);long stamp=info.LastWriteTimeUtc.Ticks,created=info.CreationTimeUtc.Ticks;
+   if(c.created!=created||info.Length<c.offset||(info.Length==c.offset&&stamp!=c.stamp)){
+    c.facts.Clear();c.offset=0;c.tail=new byte[0];c.created=created;
+   }
+   if(info.Length==c.offset)return;
+   using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+    stream.Position=c.offset;var buf=new byte[262144];long limit=stream.Length;
+    while(stream.Position<limit){
+     int read=stream.Read(buf,0,(int)Math.Min(limit-stream.Position,buf.Length));if(read==0)break;
+     var bytes=new byte[c.tail.Length+read];Buffer.BlockCopy(c.tail,0,bytes,0,c.tail.Length);Buffer.BlockCopy(buf,0,bytes,c.tail.Length,read);
+     // Latin-1 keeps an exact byte-to-character offset for the ASCII log protocol.
+     string data=System.Text.Encoding.GetEncoding(28591).GetString(bytes);
+     if(c.offset==0&&data.StartsWith("\u00ef\u00bb\u00bf",StringComparison.Ordinal))data="\n\n\n"+data.Substring(3);
+     Match h=header.Match(data);int keep=Math.Min(90,bytes.Length);
+     while(h.Success){
+      Match next=h.NextMatch();int stop=next.Success?next.Index:data.Length;
+      if(!next.Success){
+       keep=stop-h.Index;
+       if(keep>1048576)keep=90;
+       break;
+      }
+      if(stop-h.Index<=1048576)Parse(data.Substring(h.Index,stop-h.Index),h,c.facts);
+      h=next;
+     }
+     c.tail=new byte[keep];Buffer.BlockCopy(bytes,bytes.Length-keep,c.tail,0,keep);c.offset=stream.Position;c.stamp=stamp;
+    }
+   }
+  }
+  public int count,errors;
+  public Dictionary<string,Dictionary<string,LogFact>> Scan(string folder,long since){
+   count=errors=0;
+   var result=new Dictionary<string,Dictionary<string,LogFact>>();
+   var dirs=new[]{folder}.Concat(Directory.GetDirectories(folder).Where(x=>Path.GetFileName(x).StartsWith("log",StringComparison.OrdinalIgnoreCase)&&(File.GetAttributes(x)&FileAttributes.ReparsePoint)==0));
+   foreach(string dir in dirs){
+    var all=new List<LogFact>();
+    foreach(string path in Directory.GetFiles(dir)){
+     if(!files.IsMatch(Path.GetFileName(path)))continue;
+     count++;Cursor c;if(!cache.TryGetValue(path,out c))cache[path]=c=new Cursor();
+     try{ReadMore(path,c);}catch(IOException){errors++;}catch(UnauthorizedAccessException){errors++;}
+     all.AddRange(c.facts);
+     var tail=System.Text.Encoding.GetEncoding(28591).GetString(c.tail);var h=header.Match(tail);
+     if(h.Success)Parse(tail.Substring(h.Index),h,all);
+    }
+    string mode="",profile="";
+    foreach(var f in all.OrderBy(x=>x.at).ThenBy(x=>x.kind)){
+     if(f.kind==0){
+      if(f.mode!=""){if(mode!=f.mode)profile="";mode=f.mode;}else profile=f.profile;
+      continue;
+     }
+     if(f.original<since||mode.IndexOf("arena",StringComparison.OrdinalIgnoreCase)>=0)continue;
+     string scope=(mode==""?"模式未知":mode)+" / "+(profile==""?"角色未知 · "+Path.GetFileName(dir):profile);
+     Dictionary<string,LogFact> bucket;if(!result.TryGetValue(scope,out bucket))result[scope]=bucket=new Dictionary<string,LogFact>();
+     LogFact old;if(!bucket.TryGetValue(f.id,out old)||old.original<f.original||(old.original==f.original&&old.kind<f.kind))bucket[f.id]=f;
+    }
+   }
+   return result;
+  }
+ }
+ LogFeed feed=new LogFeed();
+ Dictionary<string,Dictionary<string,LogFact>> scopes=new Dictionary<string,Dictionary<string,LogFact>>();
+ Dictionary<string,LogFact> observed=new Dictionary<string,LogFact>();
+ bool scanning;int generation;
+ string logInfo="未连接";
+ Button logButton;
+ Action updateLogDialog;
+ bool FromLog {get{return o.useLog&&!String.IsNullOrEmpty(o.logPath);}}
+ int EventKind(string id){LogFact f;return id!=null&&observed.TryGetValue(id,out f)?f.kind:0;}
+ static string StatusName(int kind){return kind==10?"已接":kind==11?"失败":kind==12?"已完成":"未知";}
+ void SelectScope(string key){
+  o.logScope=key;
+  if(key==null||!scopes.TryGetValue(key,out observed))observed=new Dictionary<string,LogFact>();
+  journalKey=null;RefreshMaps();Save();
+ }
+ void ResetFeed(){
+  generation++;feed=new LogFeed();scopes.Clear();scanning=false;
+  logInfo=String.IsNullOrEmpty(o.logPath)?"未连接":"读取中";
+  SelectScope(null);if(updateLogDialog!=null)updateLogDialog();ReadFeed();
+ }
+ void ReadFeed(){
+  if(scanning||ending||String.IsNullOrEmpty(o.logPath))return;
+  scanning=true;int ticket=generation;var path=o.logPath;long since=o.since;var reader=feed;
+  System.Threading.ThreadPool.QueueUserWorkItem(delegate{
+   Dictionary<string,Dictionary<string,LogFact>> result=null;string info;
+   try{
+    result=reader.Scan(path,since);
+    info=reader.count==0?"未发现日志文件":reader.count+" 文件 · "+DateTime.Now.ToString("HH:mm:ss")+(reader.errors>0?" · 读取异常 "+reader.errors:"");
+   }catch(Exception){info="日志读取失败，请检查目录权限";}
+   if(Dispatcher.HasShutdownStarted)return;
+   Dispatcher.BeginInvoke(new Action(()=>{
+    if(ticket!=generation||ending)return;scanning=false;logInfo=info;
+    if(result!=null){
+     scopes=result;
+     string key=o.logScope;
+     if(String.IsNullOrEmpty(key)&&scopes.Count==1)key=scopes.Keys.First();
+     Dictionary<string,LogFact> next;
+     if(key==null||!scopes.TryGetValue(key,out next))next=new Dictionary<string,LogFact>();
+     if(key!=o.logScope||next.Count!=observed.Count||next.Any(p=>EventKind(p.Key)!=p.Value.kind||observed[p.Key].original!=p.Value.original)){
+      SelectScope(key);if(catalogChanged!=null)catalogChanged();
+     }
+    }
+    if(updateLogDialog!=null)updateLogDialog();
+    UpdateLogButton();
+   }));
+  });
+ }
+ void UpdateLogButton(){
+  if(logButton==null)return;
+  logButton.Content=String.IsNullOrEmpty(o.logPath)?"连接游戏日志  ›":FromLog?"日志  ·  "+(observed.Count==0?"选择角色 / 检查":observed.Count+" 条任务")+"  ›":"手动清单  ·  日志设置  ›";
+  logButton.ToolTip=logInfo+"  "+o.logScope;
+ }
+ List<Goal> LogGoals(){
+  var list=new List<Goal>();
+  foreach(var q in catalog.tasks){
+   int state=EventKind(q.id);if(state!=10&&state!=12)continue;
+   var pins=TaskLocations().Where(x=>x.quest==q).ToArray();
+   if(pins.Length==0&&q.maps.Any(k=>MapKey(k)==m.id))list.Add(new Goal{map=o.map,questId=q.id,name=q.name,done=state==12});
+   foreach(var loc in pins)list.Add(new Goal{map=o.map,questId=q.id,name=q.name,done=state==12,pinned=true,x=loc.uv.X,y=loc.uv.Y,level=loc.level});
+  }
+  return list;
+ }
+ void LogsWindow(){
+  var root=new DockPanel{Margin=new Thickness(18)};DarkScroll(root);
+  var win=new Window{Owner=host,Title="UT-TFM · 本地任务日志",Width=Math.Min(680,SystemParameters.WorkArea.Width),Height=Math.Min(680,SystemParameters.WorkArea.Height),WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Content=Frame(root,"#101416",new Thickness(0)),WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=host.FontFamily};
+  var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+  var title=new DockPanel();top.Children.Add(title);
+  var close=Tool(title,"✕",()=>win.Close());DockPanel.SetDock(close,Dock.Right);
+  var label=Txt("UT-TFM   /   本地任务日志",18,Brushes.Cyan);label.MouseLeftButtonDown+=(s,e)=>win.DragMove();title.Children.Add(label);
+  Caption(top,"选择游戏安装目录下的 Logs 或单次运行目录。只在本机读取，每 5 秒检查。\n记录不全时无法还原全部进度。请按角色和开档日期筛选，避免混入旧档。");
+  var controls=Line(top,4);
+  Tool(controls,"选择目录",()=>{using(var dlg=new F.FolderBrowserDialog{Description="选择 EFT 游戏的 Logs 文件夹",ShowNewFolderButton=false}){
+   if(dlg.ShowDialog()!=F.DialogResult.OK)return;
+   var sub=Path.Combine(dlg.SelectedPath,"Logs");o.logPath=Directory.Exists(sub)?sub:dlg.SelectedPath;o.useLog=true;ResetFeed();
+  }});
+  Tool(controls,"重新扫描",()=>{generation++;scanning=false;feed=new LogFeed();ReadFeed();});
+  Button source=null;source=Tool(controls,"",()=>{o.useLog=!o.useLog;SelectScope(o.logScope);updateLogDialog();});
+  Tool(controls,"断开并清除",()=>{o.logPath=null;o.useLog=false;o.since=0;ResetFeed();});
+  var state=Txt("",12,Brushes.Silver);state.Margin=new Thickness(2,8,2,8);top.Children.Add(state);
+  var filters=new DockPanel();top.Children.Add(filters);
+  var date=new TextBox{Width=114,Height=34,Foreground=Brushes.White,CaretBrush=Brushes.Cyan,Template=SearchSkin("yyyy-MM-dd"),Text=o.since==0?"":new DateTime(o.since,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd")};
+  var apply=Tool(filters,"应用开档日期",()=>{
+   DateTime from;
+   if(date.Text.Trim()=="")o.since=0;
+   else if(DateTime.TryParseExact(date.Text.Trim(),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out from))o.since=from.ToUniversalTime().Ticks;
+   else{MessageBox.Show(win,"请输入 yyyy-MM-dd 格式的日期，留空表示不限。");return;}
+   ResetFeed();
+  });DockPanel.SetDock(apply,Dock.Right);DockPanel.SetDock(date,Dock.Right);filters.Children.Add(date);
+  var choice=new ComboBox{Height=34,Template=SelectSkin(),ItemContainerStyle=ChoiceStyle(typeof(ComboBoxItem)),Margin=new Thickness(0,0,8,0)};filters.Children.Add(choice);
+  var stats=Txt("",14,Brushes.Cyan);stats.Margin=new Thickness(2,12,2,10);top.Children.Add(stats);
+  var modes=new DockPanel();top.Children.Add(modes);
+  var kind=new ComboBox{ItemsSource=new[]{"全部记录","已接","失败","已完成"},SelectedIndex=0,Width=118,Height=34,Template=SelectSkin(),ItemContainerStyle=ChoiceStyle(typeof(ComboBoxItem))};modes.Children.Add(kind);
+  var term=new TextBox{Template=SearchSkin("搜索任务、商人或 ID"),Foreground=Brushes.White,CaretBrush=Brushes.Cyan,Height=34,Margin=new Thickness(8,0,0,0)};modes.Children.Add(term);
+  var rows=new StackPanel{Margin=new Thickness(0,10,4,0)};root.Children.Add(new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+  bool changing=false;string last=null;
+  Action render=()=>{
+   rows.Children.Clear();
+   foreach(var fact in observed.Values.OrderByDescending(f=>f.original)){
+    if(kind.SelectedIndex>0&&kind.SelectedIndex+9!=fact.kind)continue;
+    var q=catalog.tasks.FirstOrDefault(x=>x.id==fact.id);
+    string name=q==null?"未收录 · "+fact.id:q.name+"   /   "+q.trader;
+    if((name+" "+fact.id+" "+(q==null?"":q.en)).IndexOf(term.Text.Trim(),StringComparison.OrdinalIgnoreCase)<0)continue;
+    var line=new DockPanel();rows.Children.Add(line);
+    if(q!=null){var link=Tool(line,"详情",()=>{win.Close();OpenCatalogFor(null,q.id);});DockPanel.SetDock(link,Dock.Right);}
+    var flag=Txt(StatusName(fact.kind),13,fact.kind==11?Brushes.Salmon:fact.kind==12?Brushes.LightGreen:Brushes.Cyan);flag.Width=54;line.Children.Add(flag);
+    var nameText=Txt(name,13,Brushes.White);nameText.ToolTip=new DateTime(fact.original,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");line.Children.Add(nameText);
+   }
+   if(rows.Children.Count==0)Caption(rows,"暂无匹配记录。未出现的任务状态未知。");
+  };
+  updateLogDialog=()=>{
+   state.Text=(o.logPath??"未选择目录")+"   ·   "+logInfo;
+   source.IsEnabled=!String.IsNullOrEmpty(o.logPath);source.Content=FromLog?"切回手动清单":"使用日志清单";
+   if(o.since==0&&String.IsNullOrEmpty(o.logPath))date.Clear();
+   var names=new[]{"请选择模式 / 角色"}.Concat(scopes.Keys.OrderBy(x=>x)).ToArray();
+   var key=String.Join("|",names)+"|"+o.logScope+"|"+String.Join(",",observed.Values.Select(x=>x.id+x.original+"-"+x.kind));
+   if(last==key)return;last=key;
+   changing=true;choice.ItemsSource=names;choice.SelectedIndex=Math.Max(0,Array.IndexOf(names,o.logScope));changing=false;
+   stats.Text="已接  "+observed.Values.Count(f=>f.kind==10)+"     已完成  "+observed.Values.Count(f=>f.kind==12)+"     失败  "+observed.Values.Count(f=>f.kind==11)+"     ·     仅统计最后一次明确通知";
+   render();
+  };
+  choice.SelectionChanged+=(s,e)=>{if(!changing&&choice.SelectedIndex>0){SelectScope((string)choice.SelectedItem);updateLogDialog();}};
+  term.TextChanged+=(s,e)=>render();kind.SelectionChanged+=(s,e)=>render();
+  win.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape)win.Close();};
+  win.Closed+=(s,e)=>updateLogDialog=null;
+  updateLogDialog();ReadFeed();
+  if(tray==null){win.Opacity=0;win.Loaded+=(s,e)=>win.Close();}
+  win.ShowDialog();
+ }
+ void TestLogs(){
+  var dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"ut-log-"+Guid.NewGuid().ToString("N"))).FullName;
+  var app=Path.Combine(dir,"game application.log");var path=Path.Combine(dir,"game push-notifications.log");
+  try{
+   var log=new LogFeed();var q=catalog.tasks.First(t=>t.pins.Any(p=>PinMap(p)>=0));var id=q.id;
+   string prefix="2026-12-31 10:00:0";
+   File.WriteAllText(app,prefix+"0.000 +03:00|ver|Info|application|Session mode: Pve\n"+prefix+"1.000 +03:00|ver|Info|application|SelectProfile ProfileId:abc AccountId:123\n");
+   Func<int,int,string> ev=(t,k)=>prefix+t+".000 +03:00|ver|Info|push-notifications|Got notification | ChatMessageReceived\n{\n\"message\":{\"type\":"+k+",\"templateId\":\""+id+" text\"}}\n";
+   File.WriteAllText(path,ev(2,10)+ev(3,4)+ev(4,11).TrimEnd().TrimEnd('}'));
+   if(log.Scan(dir,0)["Pve / abc"][id].kind!=10)throw new Exception("log accept");
+   File.AppendAllText(path,"}}\n");if(log.Scan(dir,0)["Pve / abc"][id].kind!=11)throw new Exception("log fail");
+   File.AppendAllText(path,ev(5,10)+ev(6,12)+ev(2,10));
+   var data=log.Scan(dir,0);if(data["Pve / abc"][id].kind!=12||log.Scan(dir,DateTime.MaxValue.Ticks).Count!=0)throw new Exception("log replay");
+   File.AppendAllText(app,prefix+"7.000 +03:00|ver|Info|application|Session mode: Regular\n");
+   File.AppendAllText(path,ev(8,10));if(log.Scan(dir,0).Count!=2)throw new Exception("log scope");
+   scopes=data;SelectScope("Pve / abc");LogsWindow();SelectScope(null);scopes.Clear();
+   Console.WriteLine("Log scan, partial write, failure, restart, replay, scope and UI OK");
+  }finally{File.Delete(path);File.Delete(app);Directory.Delete(dir);}
+ }
  void CreateJournal(DockPanel layout){
   var body=new DockPanel{Margin=new Thickness(14,16,12,10)};
   journal=new Border{Width=286,Background=B("#121416"),BorderBrush=B("#2b3033"),BorderThickness=new Thickness(1,0,0,0),Child=body};
@@ -409,7 +659,7 @@ class Overlay:Window{
   var title=new DockPanel();head.Children.Add(title);
   var close=Tool(title,"›",()=>o.hideJournal=true);DockPanel.SetDock(close,Dock.Right);close.ToolTip="收起任务栏";
   taskTotal=Txt("",17,Brushes.White);taskTotal.FontWeight=FontWeights.Bold;title.Children.Add(taskTotal);
-  var note=Txt("本地追踪  ·  未同步游戏账号",12,Brushes.DarkGray);note.Margin=new Thickness(1,2,0,14);head.Children.Add(note);
+  logButton=Tool(head,"连接游戏日志",LogsWindow);logButton.Margin=new Thickness(0,5,0,9);
   var modes=Line(head,2);
   pending=Tool(modes,"已接任务",()=>past=false);finished=Tool(modes,"已完成",()=>past=true);
   findTask=new TextBox{Height=36,Margin=new Thickness(1,10,1,8),FontSize=13,VerticalContentAlignment=VerticalAlignment.Center,Foreground=Brushes.White,CaretBrush=Brushes.Cyan};
@@ -429,17 +679,17 @@ class Overlay:Window{
  void RefreshJournal(){
   if(journal==null)return;
   journal.Visibility=o.hideJournal?Visibility.Collapsed:Visibility.Visible;
-  var local=LocalGoals().ToList();
+  UpdateLogButton();var local=FromLog?LogGoals():LocalGoals().ToList();
   var groups=local.GroupBy(t=>String.IsNullOrEmpty(t.questId)?"manual"+local.IndexOf(t):t.questId).ToList();
   int active=groups.Count(g=>g.Any(t=>!t.done));
   goalsButton.Content=dropping==null?(o.hideJournal?"‹  已接 ":"任务 ")+active:"点击目标 · Esc 取消";
   Active(goalsButton,dropping!=null||!o.hideJournal);
   if(o.hideJournal)return;
   string term=findTask.Text.Trim();
-  var key=o.map+"|"+past+"|"+expanded+"|"+o.trackedMap+"|"+term+"|"+json.Serialize(local);
+  var key=o.map+"|"+FromLog+"|"+past+"|"+expanded+"|"+o.trackedMap+"|"+term+"|"+json.Serialize(local);
   if(shownCatalog==catalog&&key==journalKey)return;
   journalKey=key;shownCatalog=catalog;
-  taskTotal.Text=m.name+"   /   任务";
+  taskTotal.Text=m.name+(FromLog?"   /   日志":"   /   手动");
   pending.Content="已接任务  "+active;finished.Content="已完成  "+(groups.Count-active);
   Active(pending,!past);Active(finished,past);Active(expandSteps,expanded);Active(trackedOnly,o.trackedMap);
   cards.Children.Clear();
@@ -452,7 +702,7 @@ class Overlay:Window{
    cards.Children.Add(Frame(cardBody,"#1b1e21",new Thickness(0,3,0,6)));
    var title=Txt((past?"✓  ":"◆  ")+name,15,past?Brushes.Silver:Brushes.White);title.FontWeight=FontWeights.SemiBold;cardBody.Children.Add(title);
    var targets=group.Where(t=>t.pinned&&t.done==past).ToList();
-   var desc=Txt((quest==null?"自定义":quest.trader)+"   ·   "+(targets.Count==0?"待标点":String.Join(" / ",targets.Select(t=>FloorTag(t.level)).Distinct())),12,Brushes.Cyan);
+   var desc=Txt((quest==null?"自定义":quest.trader)+"   ·   "+(targets.Count==0?(FromLog?"无固定坐标":"待标点"):String.Join(" / ",targets.Select(t=>FloorTag(t.level)).Distinct())),12,Brushes.Cyan);
    desc.Margin=new Thickness(0,5,0,7);cardBody.Children.Add(desc);
    if(expanded&&quest!=null)foreach(var step in quest.steps)Caption(cardBody,"·  "+step);
    foreach(var pin in targets){
@@ -460,13 +710,13 @@ class Overlay:Window{
      dropping=null;placing=measuring=false;marks.Clear();floor=pin.level;o.auto=false;mainCenter=new Point(pin.x,pin.y);mainZoom=3;Build();
     });jump.HorizontalContentAlignment=HorizontalAlignment.Left;
    }
-   if(!past&&targets.Count==0)Tool(cardBody,"＋  在地图上标点",()=>{placing=measuring=false;marks.Clear();dropping=goal;Keyboard.ClearFocus();});
-   var actions=Line(cardBody,quest==null?1:2);actions.Margin=new Thickness(0,5,0,0);
+   if(!FromLog&&!past&&targets.Count==0)Tool(cardBody,"＋  在地图上标点",()=>{placing=measuring=false;marks.Clear();dropping=goal;Keyboard.ClearFocus();});
+   var actions=Line(cardBody,FromLog||quest==null?1:2);actions.Margin=new Thickness(0,5,0,0);
    if(quest!=null)Tool(actions,"任务详情",()=>OpenCatalogFor(null,quest.id));
-   Tool(actions,past?"恢复追踪":"完成任务",()=>{foreach(var t in group){t.done=!past;if(dropping==t)dropping=null;}});
+   if(!FromLog)Tool(actions,past?"恢复追踪":"完成任务",()=>{foreach(var t in group){t.done=!past;if(dropping==t)dropping=null;}});
   }
   if(cards.Children.Count==0){
-   var empty=Txt(term!=""?"没有匹配的任务":past?"当前地图暂无已完成任务":"还没有追踪任务\n从任务库选择任务，加入当前地图。",13,Brushes.Silver);
+   var empty=Txt(term!=""?"没有匹配的任务":FromLog?"此地图暂无对应日志任务。\n点击上方日志按钮查看全部记录。":past?"当前地图暂无已完成任务":"还没有追踪任务\n从任务库选择任务，加入当前地图。",13,Brushes.Silver);
    empty.Margin=new Thickness(12,24,12,24);empty.TextAlignment=TextAlignment.Center;
    cards.Children.Add(Frame(empty,"#191c1e",new Thickness(0,5,0,0)));
   }
@@ -582,9 +832,9 @@ class Overlay:Window{
   var groups=main?mainTasks:miniTasks;groups.Clear();var a=o.look;if(!o.showTasks||(!main&&!a.mini))return;
   var ink=inks[a.tint];
   foreach(var loc in TaskLocations().OrderByDescending(t=>t.level==floor)){
-   if(o.trackedMap&&!LocalGoals().Any(t=>t.questId==loc.quest.id&&!t.done))continue;
+   if(o.trackedMap&&(FromLog?EventKind(loc.quest.id)!=10:!LocalGoals().Any(t=>t.questId==loc.quest.id&&!t.done)))continue;
    if(a.onlyFloor&&loc.level!=floor)continue;
-   if(a.hideDone&&o.goals.Any(t=>t.questId==loc.quest.id&&t.done)&&!o.goals.Any(t=>t.questId==loc.quest.id&&!t.done))continue;
+   if(a.hideDone&&(FromLog?EventKind(loc.quest.id)==12:o.goals.Any(t=>t.questId==loc.quest.id&&t.done)&&!o.goals.Any(t=>t.questId==loc.quest.id&&!t.done)))continue;
    var at=view.Transform(loc.uv);if(at.X<0||at.X>w||at.Y<0||at.Y>h)continue;
    var group=groups.FirstOrDefault(g=>Math.Abs(g.at.X-at.X)<=a.spacing&&Math.Abs(g.at.Y-at.Y)<a.badge+11);
    if(group==null){group=new TaskGroup{at=at};groups.Add(group);}
@@ -1611,7 +1861,8 @@ class Overlay:Window{
  ShowInTaskbar=false;ShowActivated=false;Closing+=(s,e)=>{if(!ending){e.Cancel=true;Hide();RefreshMaps();}};
  timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(s,e)=>Scan();timer.Start();
  CreateHost();
- host.ContentRendered+=(s,e)=>CheckCatalog(false);
+ int logTicks=0;timer.Tick+=(s,e)=>{if(++logTicks%5==0)ReadFeed();};
+ host.ContentRendered+=(s,e)=>{CheckCatalog(false);ReadFeed();};
  }
  [STAThread]public static void Main(string[] args){
  System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
@@ -1699,7 +1950,7 @@ class Overlay:Window{
  win.findTask.Text="no-quest-matches-this";win.findTask.Clear();win.expanded=true;win.RefreshMaps();
  testGoal.done=true;win.past=true;win.RefreshMaps();
  if(!win.finished.Content.ToString().EndsWith("1"))throw new Exception("journal done");
- win.o.goals.Clear();win.past=win.expanded=false;win.RefreshMaps();Console.WriteLine("Task journal OK");
+ win.o.goals.Clear();win.past=win.expanded=false;win.RefreshMaps();Console.WriteLine("Task journal OK");win.TestLogs();
  if(win.host.WindowStyle!=WindowStyle.None||win.rows.Length!=15)throw new Exception("chrome");
  if(args.Contains("--preview")){
  var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap(920,594,64,64,PixelFormats.Pbgra32);
